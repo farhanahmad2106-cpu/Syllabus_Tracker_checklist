@@ -46,6 +46,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [AI Provider Configuration](#-ai-provider-configuration)
 - [Global Windows CLI](#-global-windows-cli)
 - [Offline-First Architecture](#-offline-first-architecture)
+- [Phase 15 — Cycle A: Pomodoro Focus Timer & Study Session Analytics](#-phase-15--cycle-a-pomodoro-focus-timer--study-session-analytics)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1508,6 +1509,78 @@ IndexedDB
 - The application provides non-blocking offline status feedback.
 
 Offline functionality depends on the specific feature, cached assets, locally available data, and whether an operation requires remote inference or backend processing.
+
+---
+
+## ⏱️ Phase 15 — Cycle A: Pomodoro Focus Timer & Study Session Analytics
+
+A complete, offline-first study session telemetry engine integrated with the canonical five-tier curriculum hierarchy, SQLite persistence, IndexedDB outbox queue, and analytics dashboard.
+
+### 1. Feature Highlights
+- **Curriculum-Linked Focus Sessions:** Launch a focus session directly from the header timer bar or by clicking the **Focus** button on any Tier-5 subtopic row in the Syllabus Tree.
+- **Built-in Presets:**
+  - **Classic Pomodoro:** 25-minute focus / 5-minute break.
+  - **Deep Work:** 50-minute focus / 10-minute break.
+  - **Custom Timer:** 5–120 minute focus duration with 1–30 minute break duration (strictly validated and bounded).
+- **Absolute Wall-Clock Countdown:** Drift-free countdown calculation based on absolute target deadlines (`Date.now() + durationSeconds * 1000`). Recalculates immediately upon visibility changes, window focus, tab backgrounding, and mobile WebView restoration.
+- **Persistent Timer State:** Automatically serialized in `localStorage["syllabus_tracker_pomodoro_v1"]`. Preserves running or paused timer status across page reloads, tab navigation, and mobile suspension without restarting or losing session context.
+- **Sound & Web Audio API:** Gentle audio chime upon focus or break completion without external audio assets or network downloads, with a user-configurable mute toggle.
+- **Multi-Tab Coordination:** Cross-tab state synchronization via `BroadcastChannel` preventing independent multiple timer engines from firing duplicate completion records.
+
+### 2. Telemetry & Invariants
+- **Telemetry Isolation:** Study sessions record immutable time tracking events without modifying topic completion states or the curriculum hierarchy.
+- **Elective Enrollment Isolation:** The backend strictly validates that target nodes belong to the specified syllabus and are actively enrolled. Unenrolled elective nodes are rejected and excluded from focus analytics.
+- **Completion Prompt:** Upon natural completion of a focus session, a non-intrusive toast notification provides a 1-click **Mark Topic Complete** action, requiring student consent and calling the existing canonical completion API.
+- **Study Streak Integration:** Naturally completed focus session days qualify toward active study streaks without inflating streak days or altering historical completion semantics.
+
+### 3. Study Session Persistence & REST API
+
+**Endpoint:** `POST /api/syllabus/{syllabus_id}/sessions`
+
+#### Request Payload (`StudySessionCreate`)
+```json
+{
+  "node_id": "top_dp_knapsack",
+  "duration_minutes": 25,
+  "mode": "pomodoro_25",
+  "client_session_id": "sess_f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+}
+```
+
+#### Response Payload (`StudySessionEventResponse`)
+- **HTTP 201 Created** for a newly persisted session event.
+- **HTTP 200 OK** for an idempotent retry of an identical session request.
+- **HTTP 409 Conflict** for conflicting payload reuse of an existing `client_session_id`.
+- **HTTP 422 Unprocessable Entity** for unenrolled electives, duration out of range (1–240), or invalid modes.
+
+```json
+{
+  "id": 42,
+  "syllabus_id": "syl_pomodoro_test",
+  "node_id": "top_dp_knapsack",
+  "node_title": "0/1 Knapsack Problem",
+  "duration_minutes": 25,
+  "mode": "pomodoro_25",
+  "completed_at": "2026-11-23T12:00:00Z",
+  "client_session_id": "sess_f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
+  "created_at": "2026-11-23T12:00:00Z",
+  "is_idempotent_duplicate": false
+}
+```
+
+### 4. Focus Analytics Extensions
+
+`GET /api/syllabus/{syllabus_id}/analytics` returns extended focus metrics:
+- `total_focus_minutes`: Cumulative focused study minutes across enrolled topics.
+- `total_focus_sessions`: Total completed study sessions recorded.
+- `daily_focus_minutes`: 14-day date series (`[{ date: "YYYY-MM-DD", minutes: int }]`) aligned with daily completion velocity.
+
+### 5. Verification Commands
+- **Backend Compilation:** `backend\venv\Scripts\python.exe -m compileall backend/app backend/tests`
+- **Backend Tests:** `pytest backend/tests/test_study_sessions.py -v`
+- **Frontend Typecheck:** `npm --prefix frontend run typecheck`
+- **Frontend Unit Tests:** `npm --prefix frontend test -- PomodoroTimer.test.tsx --run`
+- **Production Build:** `npm --prefix frontend run build`
 
 ---
 

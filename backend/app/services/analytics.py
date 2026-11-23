@@ -22,6 +22,7 @@ from backend.app.models import (
     LeafCompletionRecord,
     RevisionEvent,
     RevisionSchedule,
+    StudySessionEvent,
     SyllabusRecord,
     TargetDeadline,
     TopicNote,
@@ -35,6 +36,7 @@ from backend.app.progress import (
 )
 from backend.app.schemas import (
     CompletionVelocityDay,
+    DailyFocusPoint,
     DueRevisionItem,
     DueRevisionsResponse,
     ExamRiskItem,
@@ -401,6 +403,49 @@ def compute_syllabus_analytics(
             )
         )
 
+    # Collect enrolled node IDs (enrolled modules and subtopics)
+    enrolled_node_ids: Set[str] = set()
+    for yr in syllabus.years:
+        for sem in yr.semesters:
+            for subj in sem.subjects:
+                if not is_subject_enrolled(subj):
+                    continue
+                for mod in subj.modules:
+                    enrolled_node_ids.add(mod.id)
+                    for top in mod.topics:
+                        enrolled_node_ids.add(top.id)
+
+    # Query study session events for this syllabus
+    sse_stmt = (
+        select(StudySessionEvent)
+        .where(StudySessionEvent.syllabus_id == syllabus.id)
+        .order_by(StudySessionEvent.completed_at.asc())
+    )
+    all_study_sessions = list(session.scalars(sse_stmt).all())
+
+    # Filter to only sessions targeting enrolled nodes
+    enrolled_study_sessions = [
+        s for s in all_study_sessions if s.node_id in enrolled_node_ids
+    ]
+
+    total_focus_minutes = sum(s.duration_minutes for s in enrolled_study_sessions)
+    total_focus_sessions = len(enrolled_study_sessions)
+
+    # Build date-wise focus minutes and streak participation
+    daily_focus_map: Dict[date, int] = {}
+    for s in enrolled_study_sessions:
+        s_date = s.completed_at.date()
+        daily_focus_map[s_date] = daily_focus_map.get(s_date, 0) + s.duration_minutes
+        active_dates.add(s_date)
+
+    daily_focus_minutes: List[DailyFocusPoint] = [
+        DailyFocusPoint(
+            date=d.isoformat(),
+            minutes=daily_focus_map.get(d, 0),
+        )
+        for d in day_list
+    ]
+
     # 3. Study Streak
     sorted_active_dates = sorted(active_dates)
     is_active_today = ref_date in active_dates
@@ -584,4 +629,47 @@ def compute_syllabus_analytics(
         subject_coverage=subject_coverage,
         revision_queue=revision_metrics,
         exam_risks=exam_risks,
+        total_focus_minutes=total_focus_minutes,
+        total_focus_sessions=total_focus_sessions,
+        daily_focus_minutes=daily_focus_minutes,
     )
+
+
+def get_study_session_summary(
+    session: Session,
+    syllabus_id: str,
+    enrolled_node_ids: Set[str],
+    reference_date: Optional[date] = None,
+) -> Tuple[int, int, List[DailyFocusPoint]]:
+    """
+    Compute total focus minutes, total sessions, and 14-day daily focus minutes
+    strictly for enrolled curriculum nodes.
+    """
+    ref_date = reference_date or date.today()
+    day_list = [ref_date - timedelta(days=i) for i in reversed(range(14))]
+
+    stmt = (
+        select(StudySessionEvent)
+        .where(StudySessionEvent.syllabus_id == syllabus_id)
+        .order_by(StudySessionEvent.completed_at.asc())
+    )
+    all_sessions = list(session.scalars(stmt).all())
+    enrolled_sessions = [s for s in all_sessions if s.node_id in enrolled_node_ids]
+
+    total_mins = sum(s.duration_minutes for s in enrolled_sessions)
+    total_count = len(enrolled_sessions)
+
+    daily_map: Dict[date, int] = {}
+    for s in enrolled_sessions:
+        s_date = s.completed_at.date()
+        daily_map[s_date] = daily_map.get(s_date, 0) + s.duration_minutes
+
+    daily_series = [
+        DailyFocusPoint(
+            date=d.isoformat(),
+            minutes=daily_map.get(d, 0),
+        )
+        for d in day_list
+    ]
+
+    return total_mins, total_count, daily_series

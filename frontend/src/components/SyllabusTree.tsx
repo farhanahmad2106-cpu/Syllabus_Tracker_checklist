@@ -6,6 +6,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  Clock,
   FileText,
   Folder,
   GraduationCap,
@@ -50,6 +51,7 @@ export interface SyllabusTreeProps {
   onOpenAcademicPlan?: (subj: Subject) => void;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
+  onStartFocus?: (nodeId: string, nodeTitle: string) => void;
 }
 
 
@@ -176,6 +178,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
   onOpenAcademicPlan,
   onOpenFlashcards,
   onOpenStudyAssistant,
+  onStartFocus,
 }) => {
   const completedSet = new Set(completedLeafIds);
 
@@ -304,6 +307,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
             onOpenAcademicPlan={onOpenAcademicPlan}
             onOpenFlashcards={onOpenFlashcards}
             onOpenStudyAssistant={onOpenStudyAssistant}
+            onStartFocus={onStartFocus}
           />
         );
       })}
@@ -366,6 +370,7 @@ interface YearCardProps {
   onOpenAcademicPlan?: (subj: Subject) => void;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
+  onStartFocus?: (nodeId: string, nodeTitle: string) => void;
 }
 
 const YearCard: React.FC<YearCardProps> = ({
@@ -394,6 +399,7 @@ const YearCard: React.FC<YearCardProps> = ({
   onOpenAcademicPlan,
   onOpenFlashcards,
   onOpenStudyAssistant,
+  onStartFocus,
 }) => {
   const contentId = `year-content-${year.id}`;
   const isTarget = highlightedNodeId === year.id;
@@ -477,6 +483,7 @@ const YearCard: React.FC<YearCardProps> = ({
               onOpenAcademicPlan={onOpenAcademicPlan}
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
+              onStartFocus={onStartFocus}
             />
           ))}
         </div>
@@ -510,6 +517,7 @@ interface SemesterCardProps {
   onOpenAcademicPlan?: (subj: Subject) => void;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
+  onStartFocus?: (nodeId: string, nodeTitle: string) => void;
 }
 
 const SemesterCard: React.FC<SemesterCardProps> = ({
@@ -534,6 +542,7 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
   onOpenAcademicPlan,
   onOpenFlashcards,
   onOpenStudyAssistant,
+  onStartFocus,
 }) => {
   const semLeaves = getSemesterLeaves(sem);
   const semState = getBranchState(semLeaves);
@@ -632,6 +641,7 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
               onOpenAcademicPlan={onOpenAcademicPlan}
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
+              onStartFocus={onStartFocus}
             />
           ))}
         </div>
@@ -665,6 +675,7 @@ interface SubjectCardProps {
   onOpenAcademicPlan?: (subj: Subject) => void;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
+  onStartFocus?: (nodeId: string, nodeTitle: string) => void;
 }
 
 const SubjectCard: React.FC<SubjectCardProps> = ({
@@ -689,6 +700,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
   onOpenAcademicPlan,
   onOpenFlashcards,
   onOpenStudyAssistant,
+  onStartFocus,
 }) => {
   const isEnrolled = isSubjectEnrolled(subj);
   const subjLeaves = getSubjectLeaves(subj, isEnrolled);
@@ -867,6 +879,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
               onOpenResource={onOpenResource}
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
+              onStartFocus={onStartFocus}
             />
           ))}
         </div>
@@ -895,6 +908,7 @@ interface ModuleCardProps {
   onOpenResource?: (nodeId: string, nodeType: 'subtopic' | 'module', nodeTitle: string) => void;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
+  onStartFocus?: (nodeId: string, nodeTitle: string) => void;
 }
 
 const ModuleCard: React.FC<ModuleCardProps> = ({
@@ -914,6 +928,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
   onOpenResource,
   onOpenFlashcards,
   onOpenStudyAssistant,
+  onStartFocus,
 }) => {
   const modLeaves = getModuleLeaves(mod);
   const modState = getBranchState(modLeaves);
@@ -1054,6 +1069,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
               onOpenResource={onOpenResource}
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
+              onStartFocus={onStartFocus}
             />
           ))}
         </div>
@@ -1077,6 +1093,7 @@ interface TopicLeafRowProps {
   onOpenResource?: (nodeId: string, nodeType: 'subtopic' | 'module', nodeTitle: string) => void;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
+  onStartFocus?: (nodeId: string, nodeTitle: string) => void;
 }
 
 const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
@@ -1091,6 +1108,7 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
   onOpenResource,
   onOpenFlashcards,
   onOpenStudyAssistant,
+  onStartFocus,
 }) => {
   const checkboxId = useId();
   const isTarget = highlightedNodeId === topic.id;
@@ -1221,6 +1239,22 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
             aria-label={`Ask AI about ${topic.title}`}
           >
             <Bot className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {onStartFocus && (
+          <button
+            type="button"
+            data-testid={`focus-btn-${topic.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onStartFocus(topic.id, topic.title);
+            }}
+            className="min-h-[44px] min-w-[36px] sm:min-h-0 sm:min-w-0 p-2 sm:p-1 rounded-md text-[var(--text-muted)] hover:text-accent-primary hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer flex items-center justify-center focus:outline-hidden focus:ring-2 focus:ring-accent-primary"
+            title="Start Pomodoro Focus on this topic"
+            aria-label={`Start Pomodoro Focus on ${topic.title}`}
+          >
+            <Clock className="w-3.5 h-3.5" />
           </button>
         )}
 

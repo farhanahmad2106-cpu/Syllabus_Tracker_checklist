@@ -49,6 +49,7 @@ from backend.app.database import (
     get_subject_academic_plans,
     init_db,
     list_syllabi_summaries,
+    record_study_session,
     revoke_syllabus_feed_token,
     set_syllabus_feed_token,
     update_bulk_completion,
@@ -117,6 +118,8 @@ from backend.app.schemas import (
     StudyAssistantRequest,
     StudyCitation,
     StudyFlashcardResponse,
+    StudySessionCreate,
+    StudySessionEventResponse,
     Subject,
     SubjectAcademicPlanItem,
     SubjectAcademicPlanUpdate,
@@ -2076,6 +2079,72 @@ def delete_study_flashcard_endpoint(
         )
     session.commit()
     return {"deleted": True, "card_id": card_id}
+
+
+@app.post(
+    "/api/syllabus/{syllabus_id}/sessions",
+    response_model=StudySessionEventResponse,
+)
+def create_study_session_endpoint(
+    syllabus_id: str,
+    payload: StudySessionCreate,
+    response: Response,
+    session: Session = Depends(get_db),
+):
+    """
+    Record a completed focus study session with topic linking and idempotency protection.
+    Returns HTTP 201 for newly recorded sessions, HTTP 200 for idempotent duplicates.
+    """
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    try:
+        event, is_created = record_study_session(
+            session=session,
+            syllabus_id=syllabus_id,
+            node_id=payload.node_id,
+            duration_minutes=payload.duration_minutes,
+            mode=payload.mode,
+            client_session_id=payload.client_session_id,
+        )
+        session.commit()
+    except InvalidNodeError:
+        session.rollback()
+        raise
+    except ValueError as e:
+        session.rollback()
+        err_msg = str(e)
+        if "Conflicting client_session_id" in err_msg:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=err_msg,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=err_msg,
+        )
+    except Exception:
+        session.rollback()
+        raise
+
+    if is_created:
+        response.status_code = status.HTTP_201_CREATED
+    else:
+        response.status_code = status.HTTP_200_OK
+
+    return StudySessionEventResponse(
+        id=event.id,
+        syllabus_id=event.syllabus_id,
+        node_id=event.node_id,
+        node_title=event.node_title,
+        duration_minutes=event.duration_minutes,
+        mode=event.mode,
+        completed_at=event.completed_at.isoformat(),
+        client_session_id=event.client_session_id,
+        created_at=event.created_at.isoformat(),
+        is_idempotent_duplicate=not is_created,
+    )
 
 
 

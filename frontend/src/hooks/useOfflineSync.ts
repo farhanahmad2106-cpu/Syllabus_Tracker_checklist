@@ -10,6 +10,7 @@ import {
   deleteTopicNote,
   deleteTopicResource,
   fetchHealth,
+  logStudySession,
   renameSyllabus,
   saveTopicNote,
   setNodeDeadline,
@@ -194,6 +195,18 @@ export function useOfflineSync(options?: UseOfflineSyncOptions) {
                 mutation.syllabusId,
                 mutation.payload.subjectId,
                 mutation.payload.plan
+              );
+              break;
+
+            case 'LOG_STUDY_SESSION':
+              await logStudySession(
+                mutation.syllabusId,
+                {
+                  node_id: mutation.payload.node_id,
+                  duration_minutes: mutation.payload.duration_minutes,
+                  mode: mutation.payload.mode,
+                  client_session_id: mutation.payload.client_session_id,
+                }
               );
               break;
 

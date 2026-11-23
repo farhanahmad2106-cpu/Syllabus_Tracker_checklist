@@ -27,7 +27,8 @@ export type MutationType =
   | 'CLEAR_DEADLINE'
   | 'RENAME_SYLLABUS'
   | 'SUBMIT_REVISION_REVIEW'
-  | 'SAVE_ACADEMIC_PLAN';
+  | 'SAVE_ACADEMIC_PLAN'
+  | 'LOG_STUDY_SESSION';
 
 export interface CachedSyllabusRecord {
   id: string; // syllabus ID
@@ -330,6 +331,19 @@ export async function enqueueMutation(
           updateReq.onerror = () => reject(updateReq.error);
         });
         return existingToggle;
+      }
+    }
+
+    // 3. LOG_STUDY_SESSION deduplication: if identical client_session_id is already in outbox, return it
+    if (mutation.type === 'LOG_STUDY_SESSION' && mutation.payload?.client_session_id) {
+      const existingSession = allPending.find(
+        (m) =>
+          m.type === 'LOG_STUDY_SESSION' &&
+          m.syllabusId === mutation.syllabusId &&
+          m.payload?.client_session_id === mutation.payload?.client_session_id
+      );
+      if (existingSession) {
+        return existingSession;
       }
     }
 

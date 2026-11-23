@@ -25,6 +25,8 @@ import type {
   StartUploadResponse,
   StudyAssistantRequest,
   StudyFlashcard,
+  StudySessionCreate,
+  StudySessionEventResponse,
   SubjectAcademicPlanUpdate,
   SyllabusAnalytics,
   SyllabusComparisonResponse,
@@ -1011,6 +1013,23 @@ export async function deleteStudyFlashcard(
     }
   );
   return handleResponse<{ deleted: boolean; card_id: number }>(res);
+}
+
+export async function logStudySession(
+  syllabusId: string,
+  payload: StudySessionCreate,
+  signal?: AbortSignal
+): Promise<StudySessionEventResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/sessions`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }
+  );
+  return handleResponse<StudySessionEventResponse>(res);
 }
 
 

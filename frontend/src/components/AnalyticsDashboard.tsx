@@ -16,6 +16,7 @@ import {
   Bookmark,
   Info,
   Compass,
+  Timer,
 } from 'lucide-react';
 import {
   exportSyllabusIcs,
@@ -306,6 +307,17 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     }
   };
 
+  // Map daily focus minutes by date for rapid lookup
+  const focusMinutesByDate = useMemo(() => {
+    const map: Record<string, number> = {};
+    if (analytics?.daily_focus_minutes) {
+      for (const p of analytics.daily_focus_minutes) {
+        map[p.date] = p.minutes;
+      }
+    }
+    return map;
+  }, [analytics?.daily_focus_minutes]);
+
   // SVG Chart Dimensions & Computations
   const chartData = useMemo(() => {
     if (!analytics || !analytics.velocity_14d.length) return null;
@@ -445,8 +457,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         )
       ) : (
         <>
-          {/* Section 1: KPI Summary Cards (4 Cards Grid) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Section 1: KPI Summary Cards (5 Cards Grid) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Card 1: Overall Completion */}
         <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs space-y-2">
           <div className="flex items-center justify-between text-[var(--text-muted)] text-xs font-medium">
@@ -502,7 +514,37 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </p>
         </div>
 
-        {/* Card 3: Due for Revision */}
+        {/* Card 3: Total Focus Time (Pomodoro Analytics) */}
+        <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs space-y-2" data-testid="kpi-total-focus-time">
+          <div className="flex items-center justify-between text-[var(--text-muted)] text-xs font-medium">
+            <span>Total Focus Time</span>
+            <Timer className="w-4 h-4 text-emerald-500" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-[var(--text-primary)] tabular-nums">
+              {(() => {
+                const totalMins = analytics?.total_focus_minutes ?? 0;
+                const hours = Math.floor(totalMins / 60);
+                const mins = totalMins % 60;
+                if (hours > 0) {
+                  return `${hours}h ${mins > 0 ? `${mins}m` : ''}`.trim();
+                }
+                return `${mins}m`;
+              })()}
+            </span>
+            <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+              {analytics?.total_focus_sessions ?? 0} sessions
+            </span>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Avg:{' '}
+            {analytics?.total_focus_sessions && analytics.total_focus_sessions > 0
+              ? `${Math.round((analytics.total_focus_minutes ?? 0) / analytics.total_focus_sessions)}m / session`
+              : '0m / session'}
+          </p>
+        </div>
+
+        {/* Card 4: Due for Revision */}
         <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs space-y-2">
           <div className="flex items-center justify-between text-[var(--text-muted)] text-xs font-medium">
             <span>Due for Revision</span>
@@ -525,7 +567,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </p>
         </div>
 
-        {/* Card 4: Mastered Topics */}
+        {/* Card 5: Mastered Topics */}
         <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs space-y-2">
           <div className="flex items-center justify-between text-[var(--text-muted)] text-xs font-medium">
             <span>Mastered Topics</span>
@@ -567,6 +609,10 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-rose-500" />
               <span className="text-[var(--text-secondary)]">Uncompleted</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-teal-500" />
+              <span className="text-[var(--text-secondary)]">Focus Time</span>
             </div>
           </div>
         </div>
@@ -720,6 +766,9 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                   </span>
                   <span className="text-rose-500 font-medium">
                     -{chartData.days[hoveredDayIdx].uncompleted_count} uncompleted
+                  </span>
+                  <span className="text-teal-600 dark:text-teal-400 font-medium">
+                    {focusMinutesByDate[chartData.days[hoveredDayIdx].date] || 0}m focus
                   </span>
                   <span className="text-[var(--text-secondary)] font-mono">
                     Net: {chartData.days[hoveredDayIdx].net_change}

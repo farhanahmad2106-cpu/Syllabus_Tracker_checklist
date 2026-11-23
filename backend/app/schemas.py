@@ -904,6 +904,40 @@ class ExamRiskItem(BaseModel):
     risk_reason: str
 
 
+class DailyFocusPoint(BaseModel):
+    """Daily focus minutes recorded in the analytics window."""
+    model_config = ConfigDict(strict=False)
+
+    date: str = Field(description="ISO date string (YYYY-MM-DD)")
+    minutes: int = 0
+
+
+class StudySessionCreate(BaseModel):
+    """Request payload to record a completed focus session."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    node_id: str = Field(..., min_length=1, description="Target Tier-4 module or Tier-5 subtopic identifier")
+    duration_minutes: int = Field(..., ge=1, le=240, description="Completed focus duration in minutes (1-240)")
+    mode: Literal["pomodoro_25", "deep_50", "custom"] = Field(default="pomodoro_25", description="Timer preset mode")
+    client_session_id: Optional[str] = Field(default=None, max_length=64, description="Deterministic client idempotency key")
+
+
+class StudySessionEventResponse(BaseModel):
+    """Response payload for a recorded study session event."""
+    model_config = ConfigDict(strict=False)
+
+    id: int
+    syllabus_id: str
+    node_id: str
+    node_title: str
+    duration_minutes: int
+    mode: str
+    completed_at: str
+    client_session_id: Optional[str] = None
+    created_at: str
+    is_idempotent_duplicate: bool = False
+
+
 class SyllabusAnalyticsResponse(BaseModel):
     """Complete analytics payload for the Analytics & Revision workspace."""
     model_config = ConfigDict(strict=False)
@@ -918,6 +952,9 @@ class SyllabusAnalyticsResponse(BaseModel):
     subject_coverage: List[SubjectCoverageItem]
     revision_queue: RevisionQueueMetrics
     exam_risks: List[ExamRiskItem]
+    total_focus_minutes: int = 0
+    total_focus_sessions: int = 0
+    daily_focus_minutes: List[DailyFocusPoint] = Field(default_factory=list)
 
 
 class DueRevisionItem(BaseModel):

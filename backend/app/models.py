@@ -423,6 +423,74 @@ class StudyFlashcard(SQLModel, table=True):
     )
 
 
+class StudySessionEvent(SQLModel, table=True):
+    """Immutable study session event record representing completed focus sessions."""
+    __tablename__ = "study_session_events"
+    __table_args__ = (
+        CheckConstraint("duration_minutes >= 1 AND duration_minutes <= 240", name="ck_study_session_duration"),
+        CheckConstraint("mode IN ('pomodoro_25', 'deep_50', 'custom')", name="ck_study_session_mode"),
+        Index("ix_study_session_syllabus_node", "syllabus_id", "node_id"),
+        Index("ix_study_session_syllabus_completed", "syllabus_id", "completed_at"),
+        Index(
+            "uq_study_session_syllabus_client_session_id",
+            "syllabus_id",
+            "client_session_id",
+            unique=True,
+            sqlite_where=Column("client_session_id").is_not(None),
+        ),
+    )
+
+    id: Optional[int] = DBField(
+        default=None,
+        primary_key=True,
+    )
+
+    syllabus_id: str = DBField(
+        index=True,
+        foreign_key="syllabi.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+
+    node_id: str = DBField(
+        index=True,
+        nullable=False,
+    )
+
+    node_title: str = DBField(
+        nullable=False,
+    )
+
+    duration_minutes: int = DBField(
+        nullable=False,
+        description="Duration in minutes (1 - 240)",
+    )
+
+    mode: str = DBField(
+        default="pomodoro_25",
+        nullable=False,
+        description="pomodoro_25, deep_50, or custom",
+    )
+
+    completed_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        index=True,
+        nullable=False,
+    )
+
+    client_session_id: Optional[str] = DBField(
+        default=None,
+        max_length=64,
+        nullable=True,
+        index=True,
+    )
+
+    created_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
 
 class SyllabusRecord(Base):
     """Stores the canonical syllabus metadata and serialized hierarchy JSON."""
@@ -503,6 +571,12 @@ class SyllabusRecord(Base):
 
     flashcards = relationship(
         StudyFlashcard,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    study_sessions = relationship(
+        StudySessionEvent,
         cascade="all, delete-orphan",
         passive_deletes=True,
     )

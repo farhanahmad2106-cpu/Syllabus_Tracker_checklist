@@ -25,6 +25,7 @@ from backend.app.models import (
     RevisionEvent,
     RevisionSchedule,
     StudyFlashcard,
+    StudySessionEvent,
     SubjectAcademicPlan,
     SyllabusRecord,
     TargetDeadline,
@@ -168,6 +169,21 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
             if not sf_check.fetchone():
                 StudyFlashcard.__table__.create(bind=conn, checkfirst=True)
                 conn.commit()
+
+            # Ensure study_session_events table is created if running against existing database
+            sse_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='study_session_events'"))
+            if not sse_check.fetchone():
+                StudySessionEvent.__table__.create(bind=conn, checkfirst=True)
+                conn.commit()
+            else:
+                # Ensure indexes exist
+                try:
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_study_session_syllabus_node ON study_session_events (syllabus_id, node_id)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_study_session_syllabus_completed ON study_session_events (syllabus_id, completed_at)"))
+                    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_study_session_syllabus_client_session_id ON study_session_events (syllabus_id, client_session_id) WHERE client_session_id IS NOT NULL"))
+                    conn.commit()
+                except Exception:
+                    pass
 
             # Ensure SQLite FTS5 virtual table exists for local RAG retrieval
             try:
@@ -1312,6 +1328,143 @@ def get_active_revision_schedules(
         .order_by(RevisionSchedule.next_review_date.asc())
     )
     return list(session.scalars(stmt).all())
+
+
+def record_study_session(
+    session: Session,
+    syllabus_id: str,
+    node_id: str,
+    duration_minutes: int,
+    mode: str = "pomodoro_25",
+    client_session_id: Optional[str] = None,
+    completed_at: Optional[datetime] = None,
+) -> Tuple[StudySessionEvent, bool]:
+    """
+    Validate and transactionally record a completed study session event.
+    Returns (event, is_created) where is_created is True if newly created,
+    or False if an idempotent duplicate was safely returned.
+    """
+    from backend.app.exceptions import InvalidNodeError, SyllabusNotFoundError
+    from backend.app.progress import is_subject_enrolled
+
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    syllabus = HierarchicalSyllabus.model_validate_json(rec.hierarchy_json)
+
+    # 1. Validate node existence and find node title snapshot and enrollment
+    found_node = False
+    node_title: Optional[str] = None
+    is_enrolled = False
+    is_valid_type = False
+
+    for yr in syllabus.years:
+        for sem in yr.semesters:
+            for subj in sem.subjects:
+                subj_enrolled = is_subject_enrolled(subj)
+                for mod in subj.modules:
+                    # Check Tier-4 Module
+                    if mod.id == node_id:
+                        found_node = True
+                        is_valid_type = True
+                        node_title = mod.title
+                        is_enrolled = subj_enrolled
+                        break
+                    # Check Tier-5 Subtopic
+                    for top in mod.topics:
+                        if top.id == node_id:
+                            found_node = True
+                            is_valid_type = True
+                            node_title = top.title
+                            is_enrolled = subj_enrolled
+                            break
+                    if found_node:
+                        break
+                if found_node:
+                    break
+            if found_node:
+                break
+        if found_node:
+            break
+
+    if not found_node or not is_valid_type or not node_title:
+        raise InvalidNodeError(node_id, f"Target node '{node_id}' is not a valid Tier-4 module or Tier-5 subtopic in syllabus '{syllabus_id}'")
+
+    if not is_enrolled:
+        raise InvalidNodeError(node_id, f"Target node '{node_id}' belongs to an unenrolled elective course")
+
+    # 2. Validate duration and mode
+    if duration_minutes < 1 or duration_minutes > 240:
+        raise ValueError(f"duration_minutes must be between 1 and 240, got: {duration_minutes}")
+
+    if mode not in ("pomodoro_25", "deep_50", "custom"):
+        raise ValueError(f"mode must be one of 'pomodoro_25', 'deep_50', 'custom', got: {mode}")
+
+    # Validate client_session_id length
+    if client_session_id is not None:
+        client_session_id = client_session_id.strip()
+        if not client_session_id:
+            client_session_id = None
+        elif len(client_session_id) > 64:
+            raise ValueError("client_session_id cannot exceed 64 characters")
+
+    # 3. Handle idempotency check
+    if client_session_id:
+        existing = session.scalars(
+            select(StudySessionEvent).where(
+                StudySessionEvent.syllabus_id == syllabus_id,
+                StudySessionEvent.client_session_id == client_session_id,
+            )
+        ).first()
+
+        if existing:
+            # Check if payload matches
+            if (
+                existing.node_id != node_id
+                or existing.duration_minutes != duration_minutes
+                or existing.mode != mode
+            ):
+                raise ValueError("Conflicting client_session_id with different payload")
+            return existing, False
+
+    # 4. Insert new event
+    event_completed_at = completed_at or datetime.now(timezone.utc)
+    new_event = StudySessionEvent(
+        syllabus_id=syllabus_id,
+        node_id=node_id,
+        node_title=node_title,
+        duration_minutes=duration_minutes,
+        mode=mode,
+        completed_at=event_completed_at,
+        client_session_id=client_session_id,
+        created_at=datetime.now(timezone.utc),
+    )
+
+    try:
+        session.add(new_event)
+        session.flush()
+        return new_event, True
+    except Exception as e:
+        session.rollback()
+        # If concurrency uniqueness hit:
+        if client_session_id:
+            existing = session.scalars(
+                select(StudySessionEvent).where(
+                    StudySessionEvent.syllabus_id == syllabus_id,
+                    StudySessionEvent.client_session_id == client_session_id,
+                )
+            ).first()
+            if existing:
+                if (
+                    existing.node_id != node_id
+                    or existing.duration_minutes != duration_minutes
+                    or existing.mode != mode
+                ):
+                    raise ValueError("Conflicting client_session_id with different payload")
+                return existing, False
+        raise e
+
 
 
 def get_all_revision_schedules(

@@ -32,12 +32,14 @@ import { ExportMenu } from './components/ExportMenu';
 import { FileUpload } from './components/FileUpload';
 import { FlashcardDeckModal } from './components/FlashcardDeckModal';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
+import { PomodoroTimerBar } from './components/PomodoroTimerBar';
 import { ProgressBar } from './components/ProgressBar';
 import { StudyAssistantDrawer } from './components/StudyAssistantDrawer';
 import { SyllabusTree } from './components/SyllabusTree';
 import { TopicNotesDrawer } from './components/TopicNotesDrawer';
 import { TopicResourcesModal } from './components/TopicResourcesModal';
 import { useOfflineSync } from './hooks/useOfflineSync';
+import { usePomodoroTimer } from './hooks/usePomodoroTimer';
 import { useSyllabus } from './hooks/useSyllabus';
 import { useTheme } from './hooks/useTheme';
 import {
@@ -140,6 +142,14 @@ export const App: React.FC = () => {
   const [activeFlashcardLeaf, setActiveFlashcardLeaf] = useState<{ leafId: string; leafTitle: string } | null>(null);
   const [incomingSharedFile, setIncomingSharedFile] = useState<File | null>(null);
   const [incomingSharedUrl, setIncomingSharedUrl] = useState<string | null>(null);
+
+  // Phase 15: Global Pomodoro Timer Hook
+  const pomodoroTimer = usePomodoroTimer({
+    activeSyllabusId: activeSyllabus?.syllabus.id,
+    onSessionCompleted: () => {
+      refreshList();
+    },
+  });
 
   // Phase 13 Cycle C: Register incoming document and share listener
   useEffect(() => {
@@ -443,6 +453,13 @@ export const App: React.FC = () => {
           >
             <Search className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </button>
+
+          {/* Pomodoro Focus Timer Bar */}
+          <PomodoroTimerBar
+            timer={pomodoroTimer}
+            activeSyllabus={activeSyllabus?.syllabus}
+            onMarkTopicComplete={(leafId) => handleToggleLeaf(leafId, true)}
+          />
 
           {/* Accessible Three-Way Theme Control */}
           <div
@@ -956,6 +973,9 @@ export const App: React.FC = () => {
                   onOpenStudyAssistant={(leafId, leafTitle) => {
                     setAssistantScope({ leafId, leafTitle });
                     setIsAssistantOpen(true);
+                  }}
+                  onStartFocus={(nodeId, nodeTitle) => {
+                    pomodoroTimer.start(nodeId, nodeTitle, activeSyllabus.syllabus.id);
                   }}
                 />
               ) : (

@@ -402,6 +402,34 @@ export interface ExamRiskItem {
   risk_reason: string;
 }
 
+export interface DailyFocusPoint {
+  date: string;
+  minutes: number;
+}
+
+export type PomodoroPhase = 'idle' | 'focus' | 'break' | 'paused' | 'completed';
+export type PomodoroPreset = 'pomodoro_25' | 'deep_50' | 'custom';
+
+export interface StudySessionCreate {
+  node_id: string;
+  duration_minutes: number;
+  mode: PomodoroPreset;
+  client_session_id?: string | null;
+}
+
+export interface StudySessionEventResponse {
+  id: number;
+  syllabus_id: string;
+  node_id: string;
+  node_title: string;
+  duration_minutes: number;
+  mode: string;
+  completed_at: string;
+  client_session_id?: string | null;
+  created_at: string;
+  is_idempotent_duplicate?: boolean;
+}
+
 export interface SyllabusAnalytics {
   syllabus_id: string;
   overall_completion_percentage: number;
@@ -413,6 +441,9 @@ export interface SyllabusAnalytics {
   subject_coverage: SubjectCoverageItem[];
   revision_queue: RevisionQueueMetrics;
   exam_risks: ExamRiskItem[];
+  total_focus_minutes?: number;
+  total_focus_sessions?: number;
+  daily_focus_minutes?: DailyFocusPoint[];
 }
 
 export interface DueRevisionItem {
