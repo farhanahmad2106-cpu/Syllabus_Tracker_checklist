@@ -12,6 +12,7 @@ import secrets
 import shutil
 import tempfile
 import uuid
+from urllib.parse import urlparse, urlsplit
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional, Union
 
@@ -39,6 +40,7 @@ from backend.app.database import (
     get_study_flashcard,
     get_study_flashcards,
     get_syllabus_by_feed_token_hash,
+    get_syllabus_by_share_token_hash,
     get_syllabus_record,
     get_syllabus_review,
     get_target_deadline,
@@ -51,7 +53,9 @@ from backend.app.database import (
     list_syllabi_summaries,
     record_study_session,
     revoke_syllabus_feed_token,
+    revoke_syllabus_share_token,
     set_syllabus_feed_token,
+    set_syllabus_share_token,
     update_bulk_completion,
     update_leaf_completion,
     update_syllabus_title,
@@ -108,12 +112,24 @@ from backend.app.schemas import (
     NoteResponse,
     PacingMetrics,
     ParseReviewResponse,
+    ProgressSummary,
     ResourceResponse,
     ReviewRatingRequest,
     ReviewRatingResponse,
     SaveNoteRequest,
     ScrapePreviewResponse,
     SetTargetDateRequest,
+    ShareLinkCreateRequest,
+    ShareLinkResponse,
+    ShareLinkStatusResponse,
+    SharedAcademicYear,
+    SharedModule,
+    SharedProgressAnalytics,
+    SharedResourceItem,
+    SharedSemester,
+    SharedSubject,
+    SharedSubtopic,
+    SharedSyllabusSnapshot,
     StartUploadResponse,
     StudyAssistantRequest,
     StudyCitation,
@@ -166,8 +182,32 @@ from backend.app.services.pacing import calculate_node_pacing, find_node_in_syll
 from backend.app.services.restore_service import restore_backup
 from backend.app.services.web_scraper import fetch_web_content, validate_safe_url
 
+class TokenRedactingFilter(logging.Filter):
+    """Ensure sensitive share tokens in URL paths and parameters are redacted from logs."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = re.sub(r"/api/shared/[A-Za-z0-9_-]+", "/api/shared/[REDACTED]", record.msg)
+            record.msg = re.sub(r"[?&]share=[A-Za-z0-9_-]+", "?share=[REDACTED]", record.msg)
+        return True
+
+
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
 logger = logging.getLogger(__name__)
+
+
+class TokenRedactingFilter(logging.Filter):
+    """Prevent sensitive bearer share tokens from appearing in log outputs."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = re.sub(r"/api/shared/[A-Za-z0-9_-]+", "/api/shared/[REDACTED]", record.msg)
+            record.msg = re.sub(r"[?&]share=[A-Za-z0-9_-]+", "?share=[REDACTED]", record.msg)
+        return True
+
+
+logging.getLogger().addFilter(TokenRedactingFilter())
+logger.addFilter(TokenRedactingFilter())
+logging.getLogger().addFilter(TokenRedactingFilter())
+logger.addFilter(TokenRedactingFilter())
 
 
 @asynccontextmanager
@@ -1698,6 +1738,320 @@ def get_public_calendar_feed(
         headers={
             "Cache-Control": "private, no-cache, max-age=300",
         },
+    )
+
+
+# ===========================================================================
+# Phase 15 Cycle B: Revocable Read-Only Shareable Progress Links
+# ===========================================================================
+
+def is_safe_resource_url(url: str) -> bool:
+    """Validate resource URL for public safety: strictly http/https, no userinfo, no credential query params."""
+    if not url or not isinstance(url, str):
+        return False
+    clean = url.strip()
+    try:
+        parsed = urlparse(clean)
+        if parsed.scheme.lower() not in ("http", "https"):
+            return False
+        if not parsed.netloc:
+            return False
+        if parsed.username or parsed.password or "@" in parsed.netloc:
+            return False
+        q_lower = parsed.query.lower()
+        secret_keys = ["token=", "key=", "secret=", "password=", "passwd=", "api_key=", "auth=", "access_token=", "bearer="]
+        if any(sk in q_lower for sk in secret_keys):
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def resolve_frontend_base_url(request: Request) -> str:
+    """Resolve trusted frontend base URL for share link generation."""
+    if settings.PUBLIC_BASE_URL:
+        return settings.PUBLIC_BASE_URL.rstrip("/")
+    origin = request.headers.get("origin") or ""
+    if origin and origin.rstrip("/") in settings.cors_origins_list:
+        return origin.rstrip("/")
+    referer = request.headers.get("referer") or ""
+    if referer:
+        try:
+            parsed = urlparse(referer)
+            ref_origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+            if ref_origin in settings.cors_origins_list:
+                return ref_origin
+        except Exception:
+            pass
+    return str(request.base_url).rstrip("/")
+
+
+@app.post("/api/syllabus/{syllabus_id}/share-link", response_model=ShareLinkResponse)
+def generate_share_link(
+    syllabus_id: str,
+    request: Request,
+    payload: Optional[ShareLinkCreateRequest] = None,
+    session: Session = Depends(get_db),
+):
+    """Generate or rotate a secure random 256-bit token for read-only public progress sharing."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    include_resources = payload.include_resources if payload else False
+
+    try:
+        updated_rec = set_syllabus_share_token(
+            session=session,
+            syllabus_id=syllabus_id,
+            token_hash=token_hash,
+            include_resources=include_resources,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    base_url = resolve_frontend_base_url(request)
+    share_url = f"{base_url}/?share={raw_token}"
+
+    return ShareLinkResponse(
+        share_url=share_url,
+        token=raw_token,
+        include_resources=updated_rec.share_include_resources,
+        created_at=updated_rec.share_created_at,
+    )
+
+
+@app.get("/api/syllabus/{syllabus_id}/share-link", response_model=ShareLinkStatusResponse)
+def get_share_link_status(
+    syllabus_id: str,
+    session: Session = Depends(get_db),
+):
+    """Retrieve non-sensitive share link status information for syllabus owner."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    return ShareLinkStatusResponse(
+        share_enabled=bool(rec.share_enabled),
+        include_resources=bool(rec.share_include_resources),
+        created_at=rec.share_created_at if rec.share_enabled else None,
+    )
+
+
+@app.delete("/api/syllabus/{syllabus_id}/share-link", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_share_link(
+    syllabus_id: str,
+    session: Session = Depends(get_db),
+):
+    """Revoke and invalidate public read-only share token for a syllabus."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    try:
+        revoke_syllabus_share_token(session, syllabus_id)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get(
+    "/api/shared/{token}",
+    response_model=SharedSyllabusSnapshot,
+    responses={
+        404: {"description": "Shared syllabus progress link not found or revoked."},
+    },
+)
+def get_shared_syllabus(
+    token: str,
+    response: Response,
+    session: Session = Depends(get_db),
+):
+    """Public read-only snapshot endpoint authenticated solely by high-entropy share token."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    response.headers["Referrer-Policy"] = "no-referrer"
+
+    token_clean = token.strip()
+    if not token_clean or len(token_clean) < 16:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Shared syllabus progress link not found or disabled.",
+        )
+
+    token_hash = hashlib.sha256(token_clean.encode("utf-8")).hexdigest()
+    rec = get_syllabus_by_share_token_hash(session, token_hash)
+
+    if not rec or not rec.share_enabled or not rec.share_token_hash:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Shared syllabus progress link not found or disabled.",
+        )
+
+    if not hmac.compare_digest(rec.share_token_hash, token_hash):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Shared syllabus progress link not found or disabled.",
+        )
+
+    try:
+        raw_data = json.loads(str(rec.hierarchy_json))
+        syllabus = HierarchicalSyllabus.model_validate(raw_data)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Shared syllabus progress link not found or disabled.",
+        )
+
+    completed_ids = get_completed_leaf_ids(session, rec.id)
+    prog, node_progress = calculate_syllabus_progress(syllabus, completed_ids)
+    analytics_data = compute_syllabus_analytics(session, syllabus)
+
+    analytics_summary = SharedProgressAnalytics(
+        overall_percentage=prog.progress_percent,
+        completed_leaves=prog.completed_leaves,
+        total_leaves=prog.total_leaves,
+        total_focus_minutes=analytics_data.total_focus_minutes,
+        current_streak_days=analytics_data.streak.current_streak,
+    )
+
+    enrolled_node_ids: Set[str] = set()
+    shared_years: List[SharedAcademicYear] = []
+
+    for yr in syllabus.years:
+        yr_prog = node_progress.get(
+            yr.id,
+            ProgressSummary(total_leaves=0, completed_leaves=0, progress_percent=0.0),
+        )
+        shared_semesters: List[SharedSemester] = []
+
+        for sem in yr.semesters:
+            sem_prog = node_progress.get(
+                sem.id,
+                ProgressSummary(total_leaves=0, completed_leaves=0, progress_percent=0.0),
+            )
+            shared_subjects: List[SharedSubject] = []
+
+            for subj in sem.subjects:
+                if not is_subject_enrolled(subj):
+                    continue
+
+                subj_prog = node_progress.get(
+                    subj.id,
+                    ProgressSummary(total_leaves=0, completed_leaves=0, progress_percent=0.0),
+                )
+                shared_modules: List[SharedModule] = []
+
+                for mod in subj.modules:
+                    enrolled_node_ids.add(mod.id)
+                    mod_prog = node_progress.get(
+                        mod.id,
+                        ProgressSummary(total_leaves=0, completed_leaves=0, progress_percent=0.0),
+                    )
+                    shared_subtopics: List[SharedSubtopic] = []
+
+                    for top in mod.topics:
+                        enrolled_node_ids.add(top.id)
+                        shared_subtopics.append(
+                            SharedSubtopic(
+                                id=top.id,
+                                title=top.title,
+                                completed=(top.id in completed_ids),
+                                order_index=top.order_index,
+                            )
+                        )
+
+                    shared_modules.append(
+                        SharedModule(
+                            id=mod.id,
+                            title=mod.title,
+                            module_number=mod.module_number,
+                            completed_leaves=mod_prog.completed_leaves,
+                            total_leaves=mod_prog.total_leaves,
+                            progress_percent=mod_prog.progress_percent,
+                            topics=shared_subtopics,
+                            order_index=mod.order_index,
+                        )
+                    )
+
+                shared_subjects.append(
+                    SharedSubject(
+                        id=subj.id,
+                        code=subj.code,
+                        title=subj.title,
+                        credits=subj.credits,
+                        is_lab=subj.is_lab,
+                        is_elective=subj.is_elective,
+                        elective_group=subj.elective_group,
+                        is_enrolled=subj.is_enrolled,
+                        completed_leaves=subj_prog.completed_leaves,
+                        total_leaves=subj_prog.total_leaves,
+                        progress_percent=subj_prog.progress_percent,
+                        modules=shared_modules,
+                        order_index=subj.order_index,
+                    )
+                )
+
+            shared_semesters.append(
+                SharedSemester(
+                    id=sem.id,
+                    title=sem.title,
+                    semester_number=sem.semester_number,
+                    completed_leaves=sem_prog.completed_leaves,
+                    total_leaves=sem_prog.total_leaves,
+                    progress_percent=sem_prog.progress_percent,
+                    subjects=shared_subjects,
+                    order_index=sem.order_index,
+                )
+            )
+
+        shared_years.append(
+            SharedAcademicYear(
+                id=yr.id,
+                title=yr.title,
+                year_number=yr.year_number,
+                completed_leaves=yr_prog.completed_leaves,
+                total_leaves=yr_prog.total_leaves,
+                progress_percent=yr_prog.progress_percent,
+                semesters=shared_semesters,
+                order_index=yr.order_index,
+            )
+        )
+
+    shared_resources: Optional[List[SharedResourceItem]] = None
+    if rec.share_include_resources:
+        db_resources = get_all_syllabus_resources(session, rec.id)
+        valid_resources: List[SharedResourceItem] = []
+        for r in db_resources:
+            if r.node_id not in enrolled_node_ids:
+                continue
+            if not is_safe_resource_url(r.url):
+                continue
+            valid_resources.append(
+                SharedResourceItem(
+                    id=r.id,
+                    node_id=r.node_id,
+                    node_type=r.node_type,
+                    title=r.title,
+                    url=r.url,
+                    resource_type=r.resource_type,
+                )
+            )
+        shared_resources = valid_resources
+
+    return SharedSyllabusSnapshot(
+        title=syllabus.title,
+        created_at=rec.created_at.isoformat() if rec.created_at else None,
+        updated_at=rec.updated_at.isoformat() if rec.updated_at else None,
+        years=shared_years,
+        analytics=analytics_summary,
+        resources=shared_resources,
     )
 
 

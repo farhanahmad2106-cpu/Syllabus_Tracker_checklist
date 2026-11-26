@@ -1338,6 +1338,146 @@ class CalendarFeedTokenResponse(BaseModel):
     created_at: Optional[datetime] = Field(default=None, description="Timestamp of token generation")
 
 
+# ===========================================================================
+# Phase 15 Cycle B: Revocable Read-Only Shareable Progress Links Schemas
+# ===========================================================================
+
+class ShareLinkCreateRequest(BaseModel):
+    """Request payload to generate or rotate a share link."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    include_resources: bool = Field(
+        default=False,
+        description="Whether to include curated public resource links in the shared progress snapshot",
+    )
+
+
+class ShareLinkResponse(BaseModel):
+    """Response containing the generated share URL and plaintext token returned exactly once."""
+    model_config = ConfigDict(strict=False)
+
+    share_url: str = Field(..., description="Fully resolved public shareable URL")
+    token: str = Field(..., description="Cryptographically secure plaintext bearer token")
+    include_resources: bool = Field(default=False, description="Whether curated resources are included")
+    created_at: Optional[datetime] = Field(default=None, description="UTC creation timestamp")
+
+
+class ShareLinkStatusResponse(BaseModel):
+    """Safe status info for an active or disabled share link without exposing credentials."""
+    model_config = ConfigDict(strict=False)
+
+    share_enabled: bool = Field(default=False, description="Whether public sharing is currently active")
+    include_resources: bool = Field(default=False, description="Whether resources are included")
+    created_at: Optional[datetime] = Field(default=None, description="UTC creation timestamp if active")
+
+
+class SharedResourceItem(BaseModel):
+    """Sanitized public resource link."""
+    model_config = ConfigDict(strict=False)
+
+    id: Optional[int] = None
+    node_id: str
+    node_type: str
+    title: str
+    url: str
+    resource_type: str = "link"
+
+
+class SharedSubtopic(BaseModel):
+    """Tier 5 Subtopic in read-only shared view."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    title: str
+    completed: bool
+    order_index: int = 0
+
+
+class SharedModule(BaseModel):
+    """Tier 4 Module in read-only shared view."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    title: str
+    module_number: Optional[str] = None
+    completed_leaves: int
+    total_leaves: int
+    progress_percent: float
+    topics: List[SharedSubtopic] = Field(default_factory=list)
+    order_index: int = 0
+
+
+class SharedSubject(BaseModel):
+    """Tier 3 Subject in read-only shared view."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    code: Optional[str] = None
+    title: str
+    credits: Optional[float] = None
+    is_lab: bool = False
+    is_elective: bool = False
+    elective_group: Optional[str] = None
+    is_enrolled: bool = True
+    completed_leaves: int
+    total_leaves: int
+    progress_percent: float
+    modules: List[SharedModule] = Field(default_factory=list)
+    order_index: int = 0
+
+
+class SharedSemester(BaseModel):
+    """Tier 2 Semester in read-only shared view."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    title: str
+    semester_number: Optional[int] = None
+    completed_leaves: int
+    total_leaves: int
+    progress_percent: float
+    subjects: List[SharedSubject] = Field(default_factory=list)
+    order_index: int = 0
+
+
+class SharedAcademicYear(BaseModel):
+    """Tier 1 Academic Year in read-only shared view."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    title: str
+    year_number: Optional[int] = None
+    completed_leaves: int
+    total_leaves: int
+    progress_percent: float
+    semesters: List[SharedSemester] = Field(default_factory=list)
+    order_index: int = 0
+
+
+class SharedProgressAnalytics(BaseModel):
+    """Safe aggregate analytics summary."""
+    model_config = ConfigDict(strict=False)
+
+    overall_percentage: float
+    completed_leaves: int
+    total_leaves: int
+    total_focus_minutes: int
+    current_streak_days: int
+
+
+class SharedSyllabusSnapshot(BaseModel):
+    """Top-level public read-only syllabus snapshot response model."""
+    model_config = ConfigDict(strict=False)
+
+    title: str
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    years: List[SharedAcademicYear] = Field(default_factory=list)
+    analytics: SharedProgressAnalytics
+    resources: Optional[List[SharedResourceItem]] = None
+
+
+
 
 
 

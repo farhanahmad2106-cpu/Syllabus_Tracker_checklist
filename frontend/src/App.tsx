@@ -38,6 +38,7 @@ import { StudyAssistantDrawer } from './components/StudyAssistantDrawer';
 import { SyllabusTree } from './components/SyllabusTree';
 import { TopicNotesDrawer } from './components/TopicNotesDrawer';
 import { TopicResourcesModal } from './components/TopicResourcesModal';
+import { SharedSyllabusView } from './components/SharedSyllabusView';
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { usePomodoroTimer } from './hooks/usePomodoroTimer';
 import { useSyllabus } from './hooks/useSyllabus';
@@ -61,7 +62,7 @@ import type {
 } from './types/syllabus';
 
 
-export const App: React.FC = () => {
+export const DashboardApp: React.FC = () => {
   const {
     syllabi,
     activeSyllabus,
@@ -1193,6 +1194,40 @@ export const App: React.FC = () => {
       )}
     </div>
   );
+};
+
+export const App: React.FC = () => {
+  const [shareToken, setShareToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('share');
+    } catch {
+      return null;
+    }
+  });
+
+  const handleOpenFullApp = () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('share');
+      window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
+    } catch {
+      // fallback
+    }
+    setShareToken(null);
+  };
+
+  if (shareToken) {
+    return (
+      <SharedSyllabusView
+        token={shareToken}
+        onOpenFullApp={handleOpenFullApp}
+      />
+    );
+  }
+
+  return <DashboardApp />;
 };
 
 export default App;

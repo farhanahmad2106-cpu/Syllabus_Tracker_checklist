@@ -508,6 +508,14 @@ class SyllabusRecord(Base):
     calendar_feed_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     calendar_feed_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     calendar_feed_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    share_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    share_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    share_include_resources: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    share_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    share_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    share_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    share_include_resources: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    share_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

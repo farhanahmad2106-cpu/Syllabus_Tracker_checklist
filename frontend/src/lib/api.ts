@@ -22,6 +22,9 @@ import type {
   ReviewRatingResponse,
   ScrapePreview,
   SetTargetDatePayload,
+  ShareLinkResponse,
+  ShareLinkStatusResponse,
+  SharedSyllabusSnapshot,
   StartUploadResponse,
   StudyAssistantRequest,
   StudyFlashcard,
@@ -1031,5 +1034,72 @@ export async function logStudySession(
   );
   return handleResponse<StudySessionEventResponse>(res);
 }
+
+// ===========================================================================
+// Phase 15 Cycle B: Revocable Read-Only Shareable Progress Links
+// ===========================================================================
+
+export async function generateShareLink(
+  syllabusId: string,
+  includeResources: boolean = false,
+  signal?: AbortSignal
+): Promise<ShareLinkResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/share-link`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ include_resources: includeResources }),
+      signal,
+    }
+  );
+  return handleResponse<ShareLinkResponse>(res);
+}
+
+export async function getShareLinkStatus(
+  syllabusId: string,
+  signal?: AbortSignal
+): Promise<ShareLinkStatusResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/share-link`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<ShareLinkStatusResponse>(res);
+}
+
+export async function revokeShareLink(
+  syllabusId: string,
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/share-link`,
+    {
+      method: 'DELETE',
+      signal,
+    }
+  );
+  return handleResponse<void>(res);
+}
+
+export async function fetchSharedSyllabus(
+  token: string,
+  signal?: AbortSignal
+): Promise<SharedSyllabusSnapshot> {
+  const res = await fetch(
+    `${API_BASE}/shared/${encodeURIComponent(token.trim())}`,
+    {
+      method: 'GET',
+      headers: {
+        'Cache-Control': 'no-store',
+      },
+      signal,
+    }
+  );
+  return handleResponse<SharedSyllabusSnapshot>(res);
+}
+
 
 

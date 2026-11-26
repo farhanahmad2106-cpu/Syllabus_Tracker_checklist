@@ -666,6 +666,106 @@ export interface CalendarFeedTokenResponse {
   created_at?: string;
 }
 
+// ===========================================================================
+// Phase 15 Cycle B: Revocable Read-Only Shareable Progress Links
+// ===========================================================================
+
+export interface ShareLinkResponse {
+  share_url: string;
+  token: string;
+  include_resources: boolean;
+  created_at?: string | null;
+}
+
+export interface ShareLinkStatusResponse {
+  share_enabled: boolean;
+  include_resources: boolean;
+  created_at?: string | null;
+}
+
+export interface SharedResourceItem {
+  id?: number | null;
+  node_id: string;
+  node_type: string;
+  title: string;
+  url: string;
+  resource_type: string;
+}
+
+export interface SharedSubtopic {
+  id: string;
+  title: string;
+  completed: boolean;
+  order_index?: number;
+}
+
+export interface SharedModule {
+  id: string;
+  title: string;
+  module_number?: string | null;
+  completed_leaves: number;
+  total_leaves: number;
+  progress_percent: number;
+  topics: SharedSubtopic[];
+  order_index?: number;
+}
+
+export interface SharedSubject {
+  id: string;
+  code?: string | null;
+  title: string;
+  credits?: number | null;
+  is_lab?: boolean;
+  is_elective?: boolean;
+  elective_group?: string | null;
+  is_enrolled?: boolean;
+  completed_leaves: number;
+  total_leaves: number;
+  progress_percent: number;
+  modules: SharedModule[];
+  order_index?: number;
+}
+
+export interface SharedSemester {
+  id: string;
+  title: string;
+  semester_number?: number | null;
+  completed_leaves: number;
+  total_leaves: number;
+  progress_percent: number;
+  subjects: SharedSubject[];
+  order_index?: number;
+}
+
+export interface SharedAcademicYear {
+  id: string;
+  title: string;
+  year_number?: number | null;
+  completed_leaves: number;
+  total_leaves: number;
+  progress_percent: number;
+  semesters: SharedSemester[];
+  order_index?: number;
+}
+
+export interface SharedProgressAnalytics {
+  overall_percentage: number;
+  completed_leaves: number;
+  total_leaves: number;
+  total_focus_minutes: number;
+  current_streak_days: number;
+}
+
+export interface SharedSyllabusSnapshot {
+  title: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  years: SharedAcademicYear[];
+  analytics: SharedProgressAnalytics;
+  resources?: SharedResourceItem[] | null;
+}
+
+
 
 
 

@@ -122,6 +122,29 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
             except Exception:
                 pass
 
+            # Phase 15 Cycle B: Revocable Read-Only Shareable Progress Links
+            if "share_token_hash" not in columns:
+                conn.execute(text("ALTER TABLE syllabi ADD COLUMN share_token_hash VARCHAR(64)"))
+                conn.commit()
+
+            if "share_enabled" not in columns:
+                conn.execute(text("ALTER TABLE syllabi ADD COLUMN share_enabled BOOLEAN DEFAULT 0"))
+                conn.commit()
+
+            if "share_include_resources" not in columns:
+                conn.execute(text("ALTER TABLE syllabi ADD COLUMN share_include_resources BOOLEAN DEFAULT 0"))
+                conn.commit()
+
+            if "share_created_at" not in columns:
+                conn.execute(text("ALTER TABLE syllabi ADD COLUMN share_created_at DATETIME"))
+                conn.commit()
+
+            try:
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_syllabi_share_token_hash ON syllabi (share_token_hash)"))
+                conn.commit()
+            except Exception:
+                pass
+
             # Ensure target_deadlines table is created if running against existing database
             table_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='target_deadlines'"))
             if not table_check.fetchone():
@@ -1314,6 +1337,58 @@ def revoke_syllabus_feed_token(
     return rec
 
 
+# ===========================================================================
+# Phase 15 Cycle B: Revocable Read-Only Shareable Progress Links Helpers
+# ===========================================================================
+
+def get_syllabus_by_share_token_hash(
+    session: Session, token_hash: str
+) -> Optional[SyllabusRecord]:
+    """Retrieve an active, share-enabled syllabus record matching a SHA-256 token hash."""
+    stmt = select(SyllabusRecord).where(
+        SyllabusRecord.share_token_hash == token_hash,
+        SyllabusRecord.share_enabled == True,
+    )
+    return session.scalars(stmt).first()
+
+
+def set_syllabus_share_token(
+    session: Session,
+    syllabus_id: str,
+    token_hash: str,
+    include_resources: bool = False,
+) -> SyllabusRecord:
+    """Store SHA-256 hash of share token, enabling read-only public progress view."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    rec.share_token_hash = token_hash
+    rec.share_enabled = True
+    rec.share_include_resources = include_resources
+    rec.share_created_at = datetime.now(timezone.utc)
+    rec.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return rec
+
+
+def revoke_syllabus_share_token(
+    session: Session, syllabus_id: str
+) -> SyllabusRecord:
+    """Revoke and invalidate read-only share token for a syllabus."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    rec.share_enabled = False
+    rec.share_token_hash = None
+    rec.share_include_resources = False
+    rec.share_created_at = None
+    rec.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return rec
+
+
 def get_active_revision_schedules(
     session: Session, syllabus_id: str
 ) -> List[RevisionSchedule]:
@@ -1477,6 +1552,61 @@ def get_all_revision_schedules(
         .order_by(RevisionSchedule.leaf_id.asc())
     )
     return list(session.scalars(stmt).all())
+
+
+# ===========================================================================
+# Phase 15 Cycle B: Revocable Read-Only Shareable Progress Link Helpers
+# ===========================================================================
+
+def set_syllabus_share_token(
+    session: Session,
+    syllabus_id: str,
+    token_hash: str,
+    include_resources: bool = False,
+) -> SyllabusRecord:
+    """Store SHA-256 hash of share token, enabling read-only public sharing."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    rec.share_token_hash = token_hash
+    rec.share_enabled = True
+    rec.share_include_resources = include_resources
+    rec.share_created_at = datetime.now(timezone.utc)
+    rec.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return rec
+
+
+def revoke_syllabus_share_token(
+    session: Session,
+    syllabus_id: str,
+) -> SyllabusRecord:
+    """Revoke and invalidate the public share link for a syllabus."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    rec.share_enabled = False
+    rec.share_token_hash = None
+    rec.share_include_resources = False
+    rec.share_created_at = None
+    rec.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return rec
+
+
+def get_syllabus_by_share_token_hash(
+    session: Session,
+    token_hash: str,
+) -> Optional[SyllabusRecord]:
+    """Retrieve an active, share-enabled syllabus record matching a SHA-256 token hash."""
+    stmt = select(SyllabusRecord).where(
+        SyllabusRecord.share_token_hash == token_hash,
+        SyllabusRecord.share_enabled == True,
+    )
+    return session.scalars(stmt).first()
+
 
 
 

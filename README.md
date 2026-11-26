@@ -635,6 +635,134 @@ POST /api/syllabus/restore-backup
 
 ---
 
+## 🔗 Phase 15 — Cycle B: Read-Only Shareable Progress Links
+
+Phase 15 Cycle B introduces **Revocable, Token-Authenticated Read-Only Shareable Progress Links** for syllabi. Authenticated students can generate high-entropy bearer links enabling mentors, academic advisors, and study partners to inspect curriculum progress, mastery percentages, completed topic counts, study streaks, and approved learning resources without needing to authenticate or create an account.
+
+### Key Capabilities & Architectural Guarantees
+
+- **Live Read-Only Progress Snapshot**: The shared URL displays the student's *current, live progress* whenever the link is opened or refreshed, reflecting real-time completions without maintaining a detached or stagnant fork.
+- **Strict Read-Only Isolation**: Possession of a share token grants read-only access strictly to the dedicated `GET /api/shared/{token}` endpoint. Share tokens cannot be used to authenticate mutations, update checklist items, edit notes, view other syllabi, or access private user profiles.
+- **Zero Exposure of Private Notes**: Student personal notes (`TopicNote`) are **never exposed under any circumstances**, maintaining total study privacy.
+- **Opt-In Resource Sharing with URL Sanitization**: Curated reference bookmarks (`TopicResource`) attached to enrolled topics/modules are excluded by default and shared only when the owner explicitly opts in (`include_resources = true`). Even when enabled, URLs are strictly filtered for safe `http://` or `https://` schemes, rejecting any credentials or secret-bearing parameters.
+- **Canonical 5-Tier Hierarchy & Elective Exclusion**: The shared view faithfully preserves the Document Root $\rightarrow$ Year $\rightarrow$ Semester $\rightarrow$ Subject $\rightarrow$ Module $\rightarrow$ Subtopic hierarchy. Unenrolled or excluded electives (`is_enrolled == False`) are strictly omitted from the visual tree and progress calculations.
+- **Leaf-Only Progress Weighting**: Derived parent percentages match the authoritative progress service (`calculate_syllabus_progress`), weighting each enrolled Tier-5 leaf equally. No parent completion states are independently persisted.
+- **Cryptographic Token Lifecycle**:
+  - Tokens are generated using Python's CSPRNG (`secrets.token_urlsafe(32)`), providing 256 bits of cryptographic entropy.
+  - Plaintext tokens are **never stored in SQLite, never logged, and never returned by status endpoints**; only SHA-256 digests (`hashlib.sha256`) are persisted.
+  - Public token verification uses constant-time comparison (`hmac.compare_digest`) to prevent timing side-channel attacks.
+  - Link rotation atomically invalidates previous tokens immediately.
+  - Revocation immediately disables public access; all invalid, expired, or revoked tokens return HTTP 404 Not Found without leaking internal error details.
+- **Security Headers & Cache Protection**: Public responses return `Cache-Control: no-store, max-age=0` and `Referrer-Policy: no-referrer` to prevent browser, CDN, or proxy caching of sensitive academic data.
+- **PWA & Offline Compatibility**: The shared progress view works in SPA mode (`/?share=<token>`) without writing tokens to IndexedDB or entering synchronization outboxes.
+
+### API Endpoints
+
+#### 1. Generate or Rotate Share Link (Owner-Only)
+
+```http
+POST /api/syllabus/{syllabus_id}/share-link
+Content-Type: application/json
+
+{
+  "include_resources": false
+}
+```
+
+**Response (200 OK):**
+
+```json
+{
+  "share_url": "https://example.com/?share=...",
+  "token": "...",
+  "include_resources": false,
+  "created_at": "2026-11-26T10:00:00Z"
+}
+```
+
+*Note:* Plaintext bearer tokens are returned exactly once upon initial generation or rotation.
+
+#### 2. Get Share Link Status (Owner-Only)
+
+```http
+GET /api/syllabus/{syllabus_id}/share-link
+```
+
+**Response (200 OK):**
+
+```json
+{
+  "share_enabled": true,
+  "include_resources": false,
+  "created_at": "2026-11-26T10:00:00Z"
+}
+```
+
+Returns safe status metadata without revealing the plaintext token or stored hash.
+
+#### 3. Revoke Share Link (Owner-Only)
+
+```http
+DELETE /api/syllabus/{syllabus_id}/share-link
+```
+
+**Response (204 No Content)**
+
+Immediately invalidates public access and clears stored token hashes.
+
+#### 4. Public Shared Syllabus Snapshot (Public Bearer Endpoint)
+
+```http
+GET /api/shared/{token}
+```
+
+**Response (200 OK):**
+
+```json
+{
+  "title": "Computer Science & Engineering",
+  "created_at": "2026-01-01T00:00:00Z",
+  "updated_at": "2026-11-26T10:00:00Z",
+  "years": [
+    {
+      "id": "yr_1",
+      "title": "Year 1",
+      "year_number": 1,
+      "completed_leaves": 12,
+      "total_leaves": 24,
+      "progress_percent": 50.0,
+      "semesters": [ ... ]
+    }
+  ],
+  "analytics": {
+    "overall_percentage": 50.0,
+    "completed_leaves": 12,
+    "total_leaves": 24,
+    "total_focus_minutes": 360,
+    "current_streak_days": 7
+  },
+  "resources": null
+}
+```
+
+### Verification & Testing Instructions
+
+Run the backend verification suite:
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend/tests/test_shared_progress.py -v
+```
+
+Run frontend typecheck and tests:
+
+```powershell
+npm --prefix frontend run typecheck
+npm --prefix frontend test -- --run
+npm --prefix frontend run build
+```
+
+---
+
 ## 🌍 Web URL Syllabus Ingestion
 
 The application can ingest supported web-hosted university syllabi.
@@ -2060,6 +2188,8 @@ The following table summarizes the major development milestones represented by t
 | Phase 13A | Academic Planning | Multi-syllabus comparison and GPA/credit planner |
 | Phase 13B | AI Study Assistant | FTS5 retrieval and grounded flashcards |
 | Phase 13C | Native Integration | Share-sheet, filesystem, and document ingestion |
+| Phase 14 | Calendar & Dependency Map | Subscribed iCal calendar feeds and curriculum mastery map |
+| Phase 15B | Shareable Progress | Revocable, token-authenticated read-only progress links |
 | Step 1 | Capacitor Packaging | Android and iOS native application packaging |
 
 ---

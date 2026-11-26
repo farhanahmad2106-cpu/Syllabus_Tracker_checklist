@@ -11,6 +11,7 @@ import {
   Settings2,
   X,
   FileJson,
+  Globe,
   Share2,
   Calendar,
   CalendarPlus,
@@ -40,6 +41,7 @@ import {
   isNativePlatform,
   shareSummary,
 } from '../lib/nativeBridge';
+import { ShareProgressModal } from './ShareProgressModal';
 
 interface ExportMenuProps {
   syllabusId: string;
@@ -64,6 +66,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
   const [feedCopied, setFeedCopied] = useState<boolean>(false);
   const [confirmRotate, setConfirmRotate] = useState<boolean>(false);
   const [confirmRevoke, setConfirmRevoke] = useState<boolean>(false);
+  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
 
   const isNative = isNativePlatform();
 
@@ -549,6 +552,22 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
               <div>
                 <div className="font-medium text-gray-900">Subscribe to Calendar Feed...</div>
                 <div className="text-[10px] text-gray-400">Live sync with Google, Apple &amp; Outlook</div>
+              </div>
+            </button>
+
+            <button
+              onClick={() => {
+                setMenuOpen(false);
+                setShareModalOpen(true);
+              }}
+              disabled={isExporting}
+              className="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+              role="menuitem"
+            >
+              <Globe className="w-4 h-4 text-indigo-600" />
+              <div>
+                <div className="font-medium text-gray-900">Share Read-Only Progress Link...</div>
+                <div className="text-[10px] text-gray-400">Generate revocable link for advisors &amp; partners</div>
               </div>
             </button>
 
@@ -1171,6 +1190,13 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
           </div>
         </div>
       )}
+      {/* Share Progress Modal */}
+      <ShareProgressModal
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        syllabusId={syllabusId}
+        syllabusTitle={syllabusTitle}
+      />
     </div>
   );
 };
