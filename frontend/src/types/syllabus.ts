@@ -784,6 +784,8 @@ export interface PracticeQuestion {
   difficulty: PracticeQuestionDifficulty;
   marks?: number | null;
   readiness_status: PracticeQuestionReadiness;
+  source_quote?: string | null;
+  created_by?: 'manual' | 'llm' | 'deterministic_fallback' | string | null;
   created_at: string;
   updated_at: string;
 }
@@ -838,6 +840,55 @@ export interface ExamReadinessAnalyticsResponse {
   overall: PracticeQuestionSummary;
   by_subject: SubjectQuestionReadiness[];
 }
+
+// ===========================================================================
+// Phase 16: AI Question Generator & Smart Daily Study Agenda Types
+// ===========================================================================
+
+export interface GeneratePracticeQuestionsRequest {
+  node_id: string;
+  count?: number;
+  difficulty?: PracticeQuestionDifficulty | 'mixed';
+  paper_label?: string | null;
+  exam_year?: number | null;
+}
+
+export interface GeneratePracticeQuestionsResponse {
+  generated_count: number;
+  questions: PracticeQuestion[];
+  generation_mode: 'llm' | 'deterministic_fallback';
+  warnings: string[];
+}
+
+export type AgendaTaskPriority = 'urgent_deadline' | 'sm2_due' | 'practice_weak_spot';
+
+export interface AgendaTaskItem {
+  task_id: string;
+  node_id: string;
+  node_type: 'module' | 'subtopic';
+  node_title: string;
+  subject_id: string;
+  subject_title: string;
+  module_id?: string | null;
+  module_title?: string | null;
+  priority: AgendaTaskPriority;
+  task_reasons: string[];
+  estimated_minutes: number;
+  title: string;
+  description: string;
+}
+
+export interface DailyStudyAgendaResponse {
+  date: string;
+  daily_target_minutes: number;
+  allocated_minutes: number;
+  overdue_deadline_count: number;
+  due_revision_count: number;
+  weak_question_count: number;
+  readiness_score?: number | null;
+  items: AgendaTaskItem[];
+}
+
 
 
 

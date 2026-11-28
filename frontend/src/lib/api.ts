@@ -10,10 +10,13 @@ import type {
   BackupRestoreResult,
   CalendarExportOptions,
   CalendarFeedTokenResponse,
+  DailyStudyAgendaResponse,
   DueRevisionsResponse,
   ExamReadinessAnalyticsResponse,
   ExportOptions,
   FlashcardGenerationResponse,
+  GeneratePracticeQuestionsRequest,
+  GeneratePracticeQuestionsResponse,
   GroundedStudyAnswer,
   HealthResponse,
   IngestUrlPayload,
@@ -1189,6 +1192,39 @@ export async function fetchExamReadinessAnalytics(
   );
   return handleResponse<ExamReadinessAnalyticsResponse>(res);
 }
+
+export async function generatePracticeQuestions(
+  syllabusId: string,
+  payload: GeneratePracticeQuestionsRequest,
+  signal?: AbortSignal
+): Promise<GeneratePracticeQuestionsResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/questions/generate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }
+  );
+  return handleResponse<GeneratePracticeQuestionsResponse>(res);
+}
+
+export async function fetchDailyStudyAgenda(
+  syllabusId: string,
+  dailyMinutes: number = 90,
+  signal?: AbortSignal
+): Promise<DailyStudyAgendaResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/agenda?daily_minutes=${dailyMinutes}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<DailyStudyAgendaResponse>(res);
+}
+
 
 
 

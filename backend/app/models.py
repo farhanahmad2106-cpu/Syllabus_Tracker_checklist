@@ -557,6 +557,17 @@ class PracticeQuestion(SQLModel, table=True):
         index=True,
     )
 
+    source_quote: Optional[str] = DBField(
+        default=None,
+        nullable=True,
+    )
+
+    created_by: Optional[str] = DBField(
+        default="manual",
+        nullable=True,
+        description="manual, llm, or deterministic_fallback",
+    )
+
     created_at: datetime = DBField(
         default_factory=lambda: datetime.now(timezone.utc),
         nullable=False,

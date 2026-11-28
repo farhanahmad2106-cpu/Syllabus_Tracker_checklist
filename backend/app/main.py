@@ -106,6 +106,7 @@ from backend.app.schemas import (
     BackupRestoreResult,
     BulkToggleRequest,
     CalendarFeedTokenResponse,
+    DailyStudyAgendaResponse,
     DueRevisionItem,
     DueRevisionsResponse,
     EmbeddedDocumentPreview,
@@ -113,6 +114,8 @@ from backend.app.schemas import (
     ExportOptions,
     FinalizeEnrollmentRequest,
     FlashcardGenerationResponse,
+    GeneratePracticeQuestionsRequest,
+    GeneratePracticeQuestionsResponse,
     GroundedStudyAnswer,
     HierarchicalSyllabus,
     IngestUrlRequest,
@@ -172,6 +175,8 @@ from backend.app.services.study_assistant import (
     ask_study_assistant,
     generate_topic_flashcards,
 )
+from backend.app.services.question_generator import generate_grounded_practice_questions
+from backend.app.services.study_agenda import compute_daily_study_agenda
 
 from backend.app.services.analytics import (
     compute_syllabus_analytics,
@@ -2715,6 +2720,90 @@ def get_exam_readiness_endpoint(
 
     analytics = get_exam_readiness_analytics(session, syllabus_id)
     return ExamReadinessAnalyticsResponse.model_validate(analytics)
+
+
+# ===========================================================================
+# Phase 16 — AI Question Generator & Smart Daily Study Agenda Endpoints
+# ===========================================================================
+
+@app.post(
+    "/api/syllabus/{syllabus_id}/questions/generate",
+    response_model=GeneratePracticeQuestionsResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_practice_questions_endpoint(
+    syllabus_id: str,
+    payload: GeneratePracticeQuestionsRequest,
+    session: Session = Depends(get_db),
+):
+    """
+    Generate grounded exam-oriented practice questions for a Tier-4 Module or Tier-5 Subtopic.
+    Employs zero-hallucination source grounding with automatic deterministic offline fallback.
+    """
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    created_questions, mode, warnings = generate_grounded_practice_questions(
+        session=session,
+        syllabus_id=syllabus_id,
+        node_id=payload.node_id,
+        count=payload.count,
+        difficulty=payload.difficulty,
+        paper_label=payload.paper_label,
+        exam_year=payload.exam_year,
+    )
+    session.commit()
+
+    return GeneratePracticeQuestionsResponse(
+        generated_count=len(created_questions),
+        questions=[
+            PracticeQuestionResponse(
+                id=q.id,
+                syllabus_id=q.syllabus_id,
+                node_id=q.node_id,
+                question_text=q.question_text,
+                answer_notes=q.answer_notes,
+                exam_year=q.exam_year,
+                paper_label=q.paper_label,
+                difficulty=q.difficulty,
+                marks=q.marks,
+                readiness_status=q.readiness_status,
+                source_quote=q.source_quote,
+                created_by=q.created_by,
+                created_at=q.created_at,
+                updated_at=q.updated_at,
+            )
+            for q in created_questions
+        ],
+        generation_mode=mode,
+        warnings=warnings,
+    )
+
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/agenda",
+    response_model=DailyStudyAgendaResponse,
+)
+def get_daily_study_agenda_endpoint(
+    syllabus_id: str,
+    daily_minutes: int = Query(default=90, ge=30, le=360),
+    session: Session = Depends(get_db),
+):
+    """
+    Compute a deterministic, prioritized daily study agenda.
+    Integrates urgent deadlines, due SM-2 reviews, and practice weak spots within the daily target time budget.
+    """
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    return compute_daily_study_agenda(
+        session=session,
+        syllabus_id=syllabus_id,
+        daily_target_minutes=daily_minutes,
+    )
+
 
 
 

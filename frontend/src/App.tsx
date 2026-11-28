@@ -20,26 +20,42 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AcademicPlanModal } from './components/AcademicPlanModal';
-import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { CommandPalette } from './components/CommandPalette';
-import { CompareSyllabiModal } from './components/CompareSyllabiModal';
 import { ConfirmDelete } from './components/ConfirmDelete';
 import { ElectiveOnboardingModal } from './components/ElectiveOnboardingModal';
 import { EmptyState } from './components/EmptyState';
 import { ErrorMessage } from './components/ErrorMessage';
 import { ExportMenu } from './components/ExportMenu';
 import { FileUpload } from './components/FileUpload';
-import { FlashcardDeckModal } from './components/FlashcardDeckModal';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
 import { PomodoroTimerBar } from './components/PomodoroTimerBar';
-import { PracticeQuestionsModal } from './components/PracticeQuestionsModal';
 import { ProgressBar } from './components/ProgressBar';
-import { StudyAssistantDrawer } from './components/StudyAssistantDrawer';
 import { SyllabusTree } from './components/SyllabusTree';
 import { TopicNotesDrawer } from './components/TopicNotesDrawer';
 import { TopicResourcesModal } from './components/TopicResourcesModal';
-import { SharedSyllabusView } from './components/SharedSyllabusView';
+
+// Phase 16 Cycle C: Lazy-loaded secondary components & modal code-splitting
+const AcademicPlanModal = React.lazy(() =>
+  import('./components/AcademicPlanModal').then((m) => ({ default: m.AcademicPlanModal }))
+);
+const AnalyticsDashboard = React.lazy(() =>
+  import('./components/AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard }))
+);
+const CompareSyllabiModal = React.lazy(() =>
+  import('./components/CompareSyllabiModal').then((m) => ({ default: m.CompareSyllabiModal }))
+);
+const FlashcardDeckModal = React.lazy(() =>
+  import('./components/FlashcardDeckModal').then((m) => ({ default: m.FlashcardDeckModal }))
+);
+const PracticeQuestionsModal = React.lazy(() =>
+  import('./components/PracticeQuestionsModal').then((m) => ({ default: m.PracticeQuestionsModal }))
+);
+const StudyAssistantDrawer = React.lazy(() =>
+  import('./components/StudyAssistantDrawer').then((m) => ({ default: m.StudyAssistantDrawer }))
+);
+const SharedSyllabusView = React.lazy(() =>
+  import('./components/SharedSyllabusView').then((m) => ({ default: m.SharedSyllabusView }))
+);
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { usePomodoroTimer } from './hooks/usePomodoroTimer';
 import { useSyllabus } from './hooks/useSyllabus';
@@ -986,23 +1002,35 @@ export const DashboardApp: React.FC = () => {
                   }}
                 />
               ) : (
-                <AnalyticsDashboard
-                  syllabusId={activeSyllabus.syllabus.id}
-                  syllabusTitle={activeSyllabus.syllabus.title}
-                  syllabus={activeSyllabus.syllabus}
-                  completedLeafIds={activeSyllabus.completed_leaf_ids}
-                  pacingData={pacingData}
-                  onOpenNoteDrawer={openNoteDrawer}
-                  onOpenResourceModal={openResourceModal}
-                  isOnline={isOnline}
-                  onReviewCompleted={() => {
-                    refreshList();
-                  }}
-                  academicPlanProp={academicPlanData}
-                  onOpenAcademicPlan={handleOpenAcademicPlan}
-                  onOpenFlashcards={(leafId, leafTitle) => setActiveFlashcardLeaf({ leafId, leafTitle })}
-                  onNavigateToNode={handleDeepNavigate}
-                />
+                <React.Suspense
+                  fallback={
+                    <div className="p-8 text-center text-xs text-[var(--text-muted)] rounded-xl border border-dashed border-[var(--border-subtle)] flex items-center justify-center gap-2">
+                      <RefreshCw className="w-4 h-4 animate-spin text-indigo-500" />
+                      <span>Loading Analytics & Revision Dashboard...</span>
+                    </div>
+                  }
+                >
+                  <AnalyticsDashboard
+                    syllabusId={activeSyllabus.syllabus.id}
+                    syllabusTitle={activeSyllabus.syllabus.title}
+                    syllabus={activeSyllabus.syllabus}
+                    completedLeafIds={activeSyllabus.completed_leaf_ids}
+                    pacingData={pacingData}
+                    onOpenNoteDrawer={openNoteDrawer}
+                    onOpenResourceModal={openResourceModal}
+                    isOnline={isOnline}
+                    onReviewCompleted={() => {
+                      refreshList();
+                    }}
+                    academicPlanProp={academicPlanData}
+                    onOpenAcademicPlan={handleOpenAcademicPlan}
+                    onOpenFlashcards={(leafId, leafTitle) => setActiveFlashcardLeaf({ leafId, leafTitle })}
+                    onNavigateToNode={handleDeepNavigate}
+                    onStartFocus={(nodeId, nodeTitle) => {
+                      pomodoroTimer.start(nodeId, nodeTitle, activeSyllabus?.syllabus.id);
+                    }}
+                  />
+                </React.Suspense>
               )}
             </div>
           ) : (
@@ -1152,65 +1180,79 @@ export const DashboardApp: React.FC = () => {
       />
 
       {/* Phase 13 Cycle A: Multi-Syllabus Comparison Modal */}
-      <CompareSyllabiModal
-        isOpen={isCompareModalOpen}
-        onClose={() => setIsCompareModalOpen(false)}
-        syllabiList={uniqueSyllabi}
-        activeSyllabusId={activeSyllabus?.syllabus.id}
-      />
+      <React.Suspense fallback={null}>
+        {isCompareModalOpen && (
+          <CompareSyllabiModal
+            isOpen={isCompareModalOpen}
+            onClose={() => setIsCompareModalOpen(false)}
+            syllabiList={uniqueSyllabi}
+            activeSyllabusId={activeSyllabus?.syllabus.id}
+          />
+        )}
+      </React.Suspense>
 
       {/* Phase 13 Cycle A: Academic Plan Configuration Modal */}
-      {selectedAcademicSubject && activeSyllabus && (
-        <AcademicPlanModal
-          isOpen={isAcademicPlanModalOpen}
-          onClose={() => {
-            setIsAcademicPlanModalOpen(false);
-            setSelectedAcademicSubject(null);
-          }}
-          syllabusId={activeSyllabus.syllabus.id}
-          subject={selectedAcademicSubject}
-          existingPlan={academicPlansMap[selectedAcademicSubject.id] || null}
-          onSavePlan={handleSaveAcademicPlan}
-        />
-      )}
+      <React.Suspense fallback={null}>
+        {selectedAcademicSubject && activeSyllabus && isAcademicPlanModalOpen && (
+          <AcademicPlanModal
+            isOpen={isAcademicPlanModalOpen}
+            onClose={() => {
+              setIsAcademicPlanModalOpen(false);
+              setSelectedAcademicSubject(null);
+            }}
+            syllabusId={activeSyllabus.syllabus.id}
+            subject={selectedAcademicSubject}
+            existingPlan={academicPlansMap[selectedAcademicSubject.id] || null}
+            onSavePlan={handleSaveAcademicPlan}
+          />
+        )}
+      </React.Suspense>
 
       {/* Phase 13 Cycle B: AI Study Assistant Drawer */}
-      <StudyAssistantDrawer
-        isOpen={isAssistantOpen}
-        onClose={() => setIsAssistantOpen(false)}
-        syllabusId={activeSyllabus?.syllabus.id || ''}
-        initialLeafId={assistantScope.leafId}
-        initialLeafTitle={assistantScope.leafTitle}
-        onNavigateToLeaf={(leafId) => {
-          setActiveWorkspaceTab('tree');
-          handleDeepNavigate(leafId);
-        }}
-      />
+      <React.Suspense fallback={null}>
+        {isAssistantOpen && (
+          <StudyAssistantDrawer
+            isOpen={isAssistantOpen}
+            onClose={() => setIsAssistantOpen(false)}
+            syllabusId={activeSyllabus?.syllabus.id || ''}
+            initialLeafId={assistantScope.leafId}
+            initialLeafTitle={assistantScope.leafTitle}
+            onNavigateToLeaf={(leafId) => {
+              setActiveWorkspaceTab('tree');
+              handleDeepNavigate(leafId);
+            }}
+          />
+        )}
+      </React.Suspense>
 
       {/* Phase 13 Cycle B: Grounded Flashcard Deck Modal */}
-      {activeFlashcardLeaf && activeSyllabus && (
-        <FlashcardDeckModal
-          isOpen={Boolean(activeFlashcardLeaf)}
-          onClose={() => setActiveFlashcardLeaf(null)}
-          syllabusId={activeSyllabus.syllabus.id}
-          leafId={activeFlashcardLeaf.leafId}
-          leafTitle={activeFlashcardLeaf.leafTitle}
-          onRatingSubmitted={refreshList}
-        />
-      )}
+      <React.Suspense fallback={null}>
+        {activeFlashcardLeaf && activeSyllabus && (
+          <FlashcardDeckModal
+            isOpen={Boolean(activeFlashcardLeaf)}
+            onClose={() => setActiveFlashcardLeaf(null)}
+            syllabusId={activeSyllabus.syllabus.id}
+            leafId={activeFlashcardLeaf.leafId}
+            leafTitle={activeFlashcardLeaf.leafTitle}
+            onRatingSubmitted={refreshList}
+          />
+        )}
+      </React.Suspense>
 
       {/* Phase 15 Cycle C: Practice Questions Bank & PYQ Modal */}
-      {activeQuestionNode && activeSyllabus && (
-        <PracticeQuestionsModal
-          isOpen={Boolean(activeQuestionNode)}
-          onClose={() => setActiveQuestionNode(null)}
-          syllabusId={activeSyllabus.syllabus.id}
-          nodeId={activeQuestionNode.id}
-          nodeTitle={activeQuestionNode.title}
-          nodeTier={activeQuestionNode.tier}
-          onQuestionCountsChange={handleQuestionCountChange}
-        />
-      )}
+      <React.Suspense fallback={null}>
+        {activeQuestionNode && activeSyllabus && (
+          <PracticeQuestionsModal
+            isOpen={Boolean(activeQuestionNode)}
+            onClose={() => setActiveQuestionNode(null)}
+            syllabusId={activeSyllabus.syllabus.id}
+            nodeId={activeQuestionNode.id}
+            nodeTitle={activeQuestionNode.title}
+            nodeTier={activeQuestionNode.tier}
+            onQuestionCountsChange={handleQuestionCountChange}
+          />
+        )}
+      </React.Suspense>
     </div>
   );
 };
@@ -1239,10 +1281,18 @@ export const App: React.FC = () => {
 
   if (shareToken) {
     return (
-      <SharedSyllabusView
-        token={shareToken}
-        onOpenFullApp={handleOpenFullApp}
-      />
+      <React.Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center text-xs text-[var(--text-muted)]">
+            Loading shared syllabus...
+          </div>
+        }
+      >
+        <SharedSyllabusView
+          token={shareToken}
+          onOpenFullApp={handleOpenFullApp}
+        />
+      </React.Suspense>
     );
   }
 

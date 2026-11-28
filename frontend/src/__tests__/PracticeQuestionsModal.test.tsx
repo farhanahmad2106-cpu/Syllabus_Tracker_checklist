@@ -10,6 +10,7 @@ vi.mock('../lib/api', () => ({
   createPracticeQuestion: vi.fn(),
   updatePracticeQuestion: vi.fn(),
   deletePracticeQuestion: vi.fn(),
+  generatePracticeQuestions: vi.fn(),
 }));
 
 const mockSummary: PracticeQuestionSummary = {
@@ -306,6 +307,67 @@ describe('PracticeQuestionsModal Component', () => {
     await waitFor(() => {
       expect(screen.queryByText(/Explain the difference between BFS and DFS/i)).not.toBeInTheDocument();
       expect(screen.getByText(/Prove Dijkstra algorithm correctness/i)).toBeInTheDocument();
+    });
+  });
+
+  it('triggers auto-generation of practice questions when submitted', async () => {
+    vi.mocked(api.fetchPracticeQuestions).mockResolvedValue({
+      questions: mockQuestions,
+      summary: mockSummary,
+      node_counts: { mod_1: 2 },
+    });
+    vi.mocked(api.generatePracticeQuestions).mockResolvedValue({
+      generated_count: 1,
+      generation_mode: 'llm',
+      questions: [
+        {
+          id: 'pq_gen_1',
+          syllabus_id: 'syl_1',
+          node_id: 'mod_1',
+          question_text: 'What is the time complexity of Dijkstra with a Fibonacci heap?',
+          answer_notes: 'O(E + V log V)',
+          difficulty: 'hard',
+          marks: 10,
+          readiness_status: 'unattempted',
+          created_by: 'llm',
+          source_quote: 'Dijkstra shortest path',
+          created_at: '2026-11-28T00:00:00Z',
+          updated_at: '2026-11-28T00:00:00Z',
+        },
+      ],
+      warnings: [],
+    });
+
+    render(
+      <PracticeQuestionsModal
+        isOpen={true}
+        onClose={vi.fn()}
+        syllabusId="syl_1"
+        nodeId="mod_1"
+        nodeTitle="Graph Algorithms"
+        nodeTier="module"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Explain the difference between BFS and DFS/i)).toBeInTheDocument();
+    });
+
+    // Toggle auto-generate panel
+    const autoGenBtn = screen.getByTestId('auto-generate-toggle-btn');
+    fireEvent.click(autoGenBtn);
+
+    expect(screen.getByTestId('auto-generate-form')).toBeInTheDocument();
+
+    // Click submit
+    const submitBtn = screen.getByRole('button', { name: /Generate Grounded Questions/i });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(api.generatePracticeQuestions).toHaveBeenCalledWith('syl_1', expect.objectContaining({
+        node_id: 'mod_1',
+        count: 3,
+      }));
     });
   });
 });

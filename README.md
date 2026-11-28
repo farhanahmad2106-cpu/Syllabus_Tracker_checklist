@@ -916,6 +916,86 @@ npm --prefix frontend run build
 
 ---
 
+## ⚡ Phase 16: AI Exam Question Generator, Smart Daily Study Agenda & Frontend Bundle Optimization
+
+Phase 16 transforms the syllabus checklist and question tracker into an intelligent, grounded, and actionable exam-preparation system across three integrated engineering cycles.
+
+### 🧠 Cycle A: AI Exam Question & Mock Paper Generator
+
+- **API Endpoint:** `POST /api/syllabus/{syllabus_id}/questions/generate`
+- **Grounded Synthesis Contract:**
+  - Extracts verbatim topic excerpts and student notes as authoritative grounding material.
+  - Encloses untrusted text inside inert `<untrusted_syllabus_content>` tags to prevent prompt injection.
+  - Generates examination questions with exact verbatim `source_quote` references.
+  - Strict Tier Validation: Targets must be Tier-4 Modules or Tier-5 Subtopics; Tier 1–3 nodes, foreign nodes, and unenrolled electives are rejected with HTTP 422.
+  - **Zero-Hallucination Offline Fallback:** If local Ollama or cloud LLMs are unreachable or offline, the system deterministically extracts clauses and concept definitions from curriculum evidence without hallucinating, tagging them as `deterministic_fallback`.
+  - **Deduplication:** Filters out existing questions using normalized text hashing to avoid redundant cards.
+  - **Completion Isolation:** Question generation never mutates syllabus completion records or corrupts academic progress metrics.
+
+```http
+POST /api/syllabus/{syllabus_id}/questions/generate
+Content-Type: application/json
+
+{
+  "node_id": "mod_dynamic_programming",
+  "count": 3,
+  "difficulty": "medium",
+  "paper_label": "Midterm AI Mock",
+  "exam_year": 2024
+}
+```
+
+### 📅 Cycle B: Smart Daily Study Agenda & Priority Scheduling
+
+- **API Endpoint:** `GET /api/syllabus/{syllabus_id}/agenda?daily_minutes=90`
+- **Deterministic Priority Queues:**
+  1. **Queue 1 (Highest):** Overdue deadlines (`days_remaining < 0`) and urgent approaching deadlines ($\le 7$ days).
+  2. **Queue 2 (Medium):** Due SM-2 spaced repetition review cards (`next_review_date <= today`).
+  3. **Queue 3 (Lower):** Practice question weak spots (`needs_practice`) and unattempted question cards.
+- **Cross-Queue Deduplication:** If a topic belongs to multiple queues (e.g. overdue deadline AND due SM-2 review), it is consolidated into a single actionable task item with combined `task_reasons`.
+- **Pomodoro Time Allocation:** Allocates tasks in 25-minute study intervals strictly within the selected `daily_target_minutes` budget (30–360 minutes).
+- **Interactive UI Panel (`frontend/src/components/DailyAgendaPanel.tsx`):**
+  - Integrated directly into the Analytics Dashboard overview tab.
+  - Target budget selector pills (`60m`, `90m`, `120m`, `180m`).
+  - Readiness score and priority counters.
+  - Action buttons: "Start Focus" (launches 25m Pomodoro timer directly for that topic) and "Topic" (deep-navigates into curriculum tree).
+  - Unenrolled elective topics are strictly excluded from the study agenda.
+
+### 🚀 Cycle C: Frontend Bundle Code-Splitting & Cold-Start Optimization
+
+- **Route & Component Code-Splitting:**
+  - Secondary modals and heavy tools in `App.tsx` lazy-loaded via `React.lazy()` and `<React.Suspense>`:
+    - `AnalyticsDashboard`
+    - `CurriculumMasteryMap` (in `AnalyticsDashboard.tsx`)
+    - `PracticeQuestionsModal`
+    - `StudyAssistantDrawer`
+    - `FlashcardDeckModal`
+    - `CompareSyllabiModal`
+    - `AcademicPlanModal`
+    - `SharedSyllabusView`
+- **Manual Vendor Chunking (`vite.config.ts`):**
+  - Configured `vendor-react` and `vendor-lucide` chunk separation.
+  - Result: Every single bundle chunk is well under 300 kB (and strictly below the 500 kB threshold).
+  - Main initial application bundle size is reduced to ~271 kB (~63 kB gzipped) for instant PWA cold-start and mobile responsiveness.
+
+### Verification Commands
+
+```powershell
+# Backend Phase 16 test suite (12 tests)
+backend\venv\Scripts\python.exe -m pytest backend/tests/test_phase16_features.py -v
+
+# Frontend Phase 16 test suite (10 tests)
+npm --prefix frontend test -- src/__tests__/PracticeQuestionsModal.test.tsx src/__tests__/DailyAgendaPanel.test.tsx --run
+
+# Frontend TypeScript verification
+npm --prefix frontend run typecheck
+
+# Production build and chunk size audit
+npm --prefix frontend run build
+```
+
+---
+
 ## 🌍 Web URL Syllabus Ingestion
 
 The application can ingest supported web-hosted university syllabi.

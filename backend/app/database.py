@@ -218,6 +218,11 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
                 try:
                     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_practice_questions_syllabus_node ON practice_questions (syllabus_id, node_id)"))
                     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_practice_questions_syllabus_readiness ON practice_questions (syllabus_id, readiness_status)"))
+                    pq_cols = [row[1] for row in conn.execute(text("PRAGMA table_info(practice_questions)")).fetchall()]
+                    if "source_quote" not in pq_cols:
+                        conn.execute(text("ALTER TABLE practice_questions ADD COLUMN source_quote TEXT"))
+                    if "created_by" not in pq_cols:
+                        conn.execute(text("ALTER TABLE practice_questions ADD COLUMN created_by TEXT DEFAULT 'manual'"))
                     conn.commit()
                 except Exception:
                     pass

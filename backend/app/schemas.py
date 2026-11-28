@@ -1562,6 +1562,8 @@ class PracticeQuestionResponse(BaseModel):
     difficulty: str
     marks: Optional[float] = None
     readiness_status: str
+    source_quote: Optional[str] = None
+    created_by: Optional[str] = "manual"
     created_at: datetime
     updated_at: datetime
 
@@ -1606,6 +1608,64 @@ class ExamReadinessAnalyticsResponse(BaseModel):
 
     overall: PracticeQuestionSummary
     by_subject: List[SubjectQuestionReadiness] = Field(default_factory=list)
+
+
+# =========================================================================
+# Phase 16 — AI Question Generator & Smart Daily Study Agenda Schemas
+# =========================================================================
+
+class GeneratePracticeQuestionsRequest(BaseModel):
+    """Payload to trigger grounded practice question generation."""
+    model_config = ConfigDict(strict=False)
+
+    node_id: str = Field(..., min_length=1)
+    count: int = Field(default=3, ge=1, le=10)
+    difficulty: Literal["easy", "medium", "hard", "mixed"] = "mixed"
+    paper_label: Optional[str] = Field(default="AI Mock", max_length=80)
+    exam_year: Optional[int] = Field(default=None, ge=1990, le=2100)
+
+
+class GeneratePracticeQuestionsResponse(BaseModel):
+    """Result of grounded practice question generation."""
+    model_config = ConfigDict(strict=False)
+
+    generated_count: int
+    questions: List[PracticeQuestionResponse] = Field(default_factory=list)
+    generation_mode: Literal["llm", "deterministic_fallback"]
+    warnings: List[str] = Field(default_factory=list)
+
+
+class AgendaTaskItem(BaseModel):
+    """An individual actionable study task recommended in the daily agenda."""
+    model_config = ConfigDict(strict=False)
+
+    task_id: str
+    node_id: str
+    node_type: Literal["module", "subtopic"]
+    node_title: str
+    subject_id: str
+    subject_title: str
+    module_id: Optional[str] = None
+    module_title: Optional[str] = None
+    priority: Literal["urgent_deadline", "sm2_due", "practice_weak_spot"]
+    task_reasons: List[str] = Field(default_factory=list)
+    estimated_minutes: int
+    title: str
+    description: str
+
+
+class DailyStudyAgendaResponse(BaseModel):
+    """Deterministic daily study agenda respecting a target study budget."""
+    model_config = ConfigDict(strict=False)
+
+    date: str
+    daily_target_minutes: int
+    allocated_minutes: int
+    overdue_deadline_count: int
+    due_revision_count: int
+    weak_question_count: int
+    readiness_score: Optional[float] = None
+    items: List[AgendaTaskItem] = Field(default_factory=list)
 
 
 

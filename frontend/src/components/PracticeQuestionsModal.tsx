@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   Clock,
   Sparkles,
+  Cpu,
 } from 'lucide-react';
 import type {
   PracticeQuestion,
@@ -27,6 +28,7 @@ import {
   createPracticeQuestion,
   deletePracticeQuestion,
   fetchPracticeQuestions,
+  generatePracticeQuestions,
   updatePracticeQuestion,
 } from '../lib/api';
 
@@ -81,6 +83,15 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
 
   // Deleting State
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Auto-Generator State (Phase 16 - Cycle A)
+  const [isGenOpen, setIsGenOpen] = useState<boolean>(false);
+  const [generating, setGenerating] = useState<boolean>(false);
+  const [genCount, setGenCount] = useState<number>(3);
+  const [genDifficulty, setGenDifficulty] = useState<string>('mixed');
+  const [genPaperLabel, setGenPaperLabel] = useState<string>('AI Mock');
+  const [genExamYear, setGenExamYear] = useState<string>('');
+  const [genSuccessInfo, setGenSuccessInfo] = useState<{ count: number; mode: string } | null>(null);
 
   // Load questions when modal opens
   const loadQuestions = useCallback(async () => {
@@ -182,6 +193,44 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
       setError('Failed to create practice question. Verify question text and fields.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Handle AI / Offline Question Generation (Phase 16 - Cycle A)
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nodeId) return;
+
+    setGenerating(true);
+    setError(null);
+    setGenSuccessInfo(null);
+
+    const parsedYear = genExamYear.trim() ? parseInt(genExamYear.trim(), 10) : undefined;
+
+    try {
+      const res = await generatePracticeQuestions(syllabusId, {
+        node_id: nodeId,
+        count: genCount,
+        difficulty: genDifficulty as any,
+        paper_label: genPaperLabel.trim() || undefined,
+        exam_year: parsedYear && !isNaN(parsedYear) ? parsedYear : undefined,
+      });
+
+      const updatedList = [...res.questions, ...questions];
+      setQuestions(updatedList);
+      if (onQuestionCountsChange) {
+        onQuestionCountsChange(nodeId, updatedList.length);
+      }
+      setGenSuccessInfo({
+        count: res.generated_count,
+        mode: res.generation_mode,
+      });
+      setIsGenOpen(false);
+    } catch (err: any) {
+      console.error('Failed to auto-generate questions:', err);
+      setError(err?.message || 'Failed to auto-generate questions. Please try again.');
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -381,15 +430,33 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
             </select>
           </div>
 
-          <button
-            type="button"
-            data-testid="add-question-toggle-btn"
-            onClick={() => setIsFormOpen((prev) => !prev)}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{isFormOpen ? 'Close Form' : 'Add Question'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="auto-generate-toggle-btn"
+              onClick={() => {
+                setIsGenOpen((prev) => !prev);
+                if (isFormOpen) setIsFormOpen(false);
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isGenOpen ? 'Close Generator' : 'Auto-Generate'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="add-question-toggle-btn"
+              onClick={() => {
+                setIsFormOpen((prev) => !prev);
+                if (isGenOpen) setIsGenOpen(false);
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isFormOpen ? 'Close Form' : 'Add Question'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content Body */}
@@ -407,6 +474,149 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
                 Dismiss
               </button>
             </div>
+          )}
+
+          {genSuccessInfo && (
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  Successfully generated {genSuccessInfo.count} practice questions (
+                  {genSuccessInfo.mode === 'llm' ? 'AI Grounded' : 'Deterministic Grounded'}).
+                </span>
+              </div>
+              <button
+                onClick={() => setGenSuccessInfo(null)}
+                className="text-xs font-semibold hover:underline cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Auto-Generate Questions Accordion (Phase 16 - Cycle A) */}
+          {isGenOpen && (
+            <form
+              onSubmit={handleGenerate}
+              className="p-4 rounded-xl border border-indigo-500/30 bg-gradient-to-br from-indigo-500/5 to-purple-500/5 space-y-3 animate-in fade-in duration-200"
+              data-testid="auto-generate-form"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" /> Auto-Generate Grounded Questions
+                </h3>
+                <span className="text-[10px] text-[var(--text-muted)]">
+                  Grounded in node syllabus & notes
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="gen-count"
+                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                  >
+                    Count (1-10)
+                  </label>
+                  <select
+                    id="gen-count"
+                    value={genCount}
+                    onChange={(e) => setGenCount(parseInt(e.target.value, 10))}
+                    className="w-full px-2.5 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-hidden focus:ring-2 focus:ring-indigo-500/50"
+                  >
+                    <option value={1}>1 Question</option>
+                    <option value={3}>3 Questions</option>
+                    <option value={5}>5 Questions</option>
+                    <option value={10}>10 Questions</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gen-difficulty"
+                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                  >
+                    Target Difficulty
+                  </label>
+                  <select
+                    id="gen-difficulty"
+                    value={genDifficulty}
+                    onChange={(e) => setGenDifficulty(e.target.value)}
+                    className="w-full px-2 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-hidden focus:ring-2 focus:ring-indigo-500/50"
+                  >
+                    <option value="mixed">Mixed</option>
+                    <option value="easy">Easy</option>
+                    <option value="medium">Medium</option>
+                    <option value="hard">Hard</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gen-paper-label"
+                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                  >
+                    Paper / Session
+                  </label>
+                  <input
+                    id="gen-paper-label"
+                    type="text"
+                    maxLength={80}
+                    value={genPaperLabel}
+                    onChange={(e) => setGenPaperLabel(e.target.value)}
+                    placeholder="e.g. AI Mock 2024"
+                    className="w-full px-2.5 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:ring-2 focus:ring-indigo-500/50"
+                  >
+                  </input>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="gen-exam-year"
+                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                  >
+                    Exam Year (Opt)
+                  </label>
+                  <input
+                    id="gen-exam-year"
+                    type="number"
+                    min={1990}
+                    max={2100}
+                    value={genExamYear}
+                    onChange={(e) => setGenExamYear(e.target.value)}
+                    placeholder="e.g. 2024"
+                    className="w-full px-2.5 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:ring-2 focus:ring-indigo-500/50"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsGenOpen(false)}
+                  className="px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] rounded-lg transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={generating}
+                  className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {generating ? (
+                    <>
+                      <Clock className="w-3.5 h-3.5 animate-spin" />
+                      <span>Generating...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Generate Grounded Questions</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           )}
 
           {/* Add Question Form Accordion */}
@@ -693,6 +903,18 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
                             {q.marks} {q.marks === 1 ? 'Mark' : 'Marks'}
                           </span>
                         )}
+
+                        {/* Generation Origin Badge */}
+                        {q.created_by === 'llm' && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 flex items-center gap-1">
+                            <Sparkles className="w-2.5 h-2.5" /> AI Generated
+                          </span>
+                        )}
+                        {q.created_by === 'deterministic_fallback' && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 flex items-center gap-1">
+                            <Cpu className="w-2.5 h-2.5" /> Offline Grounded
+                          </span>
+                        )}
                       </div>
 
                       {/* Edit / Delete actions */}
@@ -742,6 +964,13 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
                     <div className="text-xs sm:text-sm font-medium text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
                       {q.question_text}
                     </div>
+
+                    {/* Source Excerpt / Grounding Quote */}
+                    {q.source_quote && (
+                      <div className="text-[11px] text-[var(--text-muted)] italic bg-[var(--bg-surface)] px-2.5 py-1.5 rounded-md border-l-2 border-indigo-500">
+                        &ldquo;{q.source_quote}&rdquo;
+                      </div>
+                    )}
 
                     {/* One-Tap Readiness Transition Bar */}
                     <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)]">

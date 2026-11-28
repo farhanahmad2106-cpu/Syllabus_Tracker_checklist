@@ -31,7 +31,11 @@ import {
 } from '../lib/api';
 import { exportAndShareFile } from '../lib/nativeBridge';
 import { enqueueMutation } from '../lib/offlineStore';
-import { CurriculumMasteryMap } from './CurriculumMasteryMap';
+import { DailyAgendaPanel } from './DailyAgendaPanel';
+
+const CurriculumMasteryMap = React.lazy(() =>
+  import('./CurriculumMasteryMap').then((m) => ({ default: m.CurriculumMasteryMap }))
+);
 import type {
   AcademicPlanResponse,
   DueRevisionItem,
@@ -60,6 +64,7 @@ interface AnalyticsDashboardProps {
   academicPlanProp?: AcademicPlanResponse | null;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onNavigateToNode?: (nodeId: string) => void;
+  onStartFocus?: (nodeId: string, nodeTitle: string, estimatedMinutes: number) => void;
 }
 
 
@@ -77,6 +82,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   academicPlanProp,
   onOpenFlashcards,
   onNavigateToNode,
+  onStartFocus,
 }) => {
   const [dashboardTab, setDashboardTab] = useState<'overview' | 'map'>('overview');
   const [analytics, setAnalytics] = useState<SyllabusAnalytics | null>(null);
@@ -448,15 +454,24 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       {dashboardTab === 'map' ? (
         (syllabusProp || fetchedSyllabus) ? (
           <div className="min-h-[600px] h-[720px]">
-            <CurriculumMasteryMap
-              syllabus={(syllabusProp || fetchedSyllabus)!}
-              completedLeafIds={completedLeafIdsProp || fetchedCompletedLeafIds}
-              pacingData={pacingDataProp || fetchedPacingData}
-              academicPlan={academicPlan}
-              examRisks={analytics?.exam_risks || null}
-              onNavigateToNode={onNavigateToNode}
-              isOnline={isOnline}
-            />
+            <React.Suspense
+              fallback={
+                <div className="p-8 text-center text-xs text-[var(--text-muted)] rounded-xl border border-dashed border-[var(--border-subtle)] flex items-center justify-center gap-2">
+                  <Clock className="w-4 h-4 animate-spin text-emerald-500" />
+                  <span>Loading Curriculum Mastery Map...</span>
+                </div>
+              }
+            >
+              <CurriculumMasteryMap
+                syllabus={(syllabusProp || fetchedSyllabus)!}
+                completedLeafIds={completedLeafIdsProp || fetchedCompletedLeafIds}
+                pacingData={pacingDataProp || fetchedPacingData}
+                academicPlan={academicPlan}
+                examRisks={analytics?.exam_risks || null}
+                onNavigateToNode={onNavigateToNode}
+                isOnline={isOnline}
+              />
+            </React.Suspense>
           </div>
         ) : (
           <div className="p-8 text-center text-xs text-[var(--text-muted)] rounded-xl border border-dashed border-[var(--border-subtle)]">
@@ -465,6 +480,13 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         )
       ) : (
         <>
+          {/* Phase 16: Daily Study Agenda Panel */}
+          <DailyAgendaPanel
+            syllabusId={syllabusId}
+            onStartFocus={onStartFocus}
+            onNavigateToNode={onNavigateToNode}
+          />
+
           {/* Section 1: KPI Summary Cards (6 Cards Grid) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         {/* Card 1: Overall Completion */}
