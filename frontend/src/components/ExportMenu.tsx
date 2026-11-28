@@ -951,6 +951,9 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
                   {typeof restoreResult.restored_flashcards === 'number' && restoreResult.restored_flashcards > 0 && (
                     <p>Restored {restoreResult.restored_flashcards} flashcards.</p>
                   )}
+                  {typeof restoreResult.restored_practice_questions === 'number' && restoreResult.restored_practice_questions > 0 && (
+                    <p>Restored {restoreResult.restored_practice_questions} practice questions.</p>
+                  )}
                   <p>Switching syllabus now...</p>
                 </div>
               )}

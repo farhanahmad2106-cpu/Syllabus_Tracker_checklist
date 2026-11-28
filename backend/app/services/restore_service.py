@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from backend.app.exceptions import HierarchyValidationError, SyllabusNotFoundError
 from backend.app.models import (
     LeafCompletionRecord,
+    PracticeQuestion,
     RevisionSchedule,
     StudyFlashcard,
     SubjectAcademicPlan,
@@ -156,6 +157,9 @@ def restore_backup(
         session.execute(
             delete(StudyFlashcard).where(StudyFlashcard.syllabus_id == eff_syllabus_id)
         )
+        session.execute(
+            delete(PracticeQuestion).where(PracticeQuestion.syllabus_id == eff_syllabus_id)
+        )
 
         rec = session.scalars(
             select(SyllabusRecord).where(SyllabusRecord.id == eff_syllabus_id)
@@ -226,6 +230,13 @@ def restore_backup(
         ).all()
         existing_flashcard_fps = {f.fingerprint for f in fc_records if f.fingerprint}
         existing_flashcard_qs = {(f.leaf_id, f.front_question) for f in fc_records}
+        pq_records = session.scalars(
+            select(PracticeQuestion).where(PracticeQuestion.syllabus_id == eff_syllabus_id)
+        ).all()
+        existing_question_fps = {
+            f"{q.node_id}:{q.question_text.strip().lower()}:{q.exam_year or ''}:{(q.paper_label or '').strip().lower()}"
+            for q in pq_records
+        }
 
     # 5. Restore Completed Leaves
     raw_completed = backup_data.get("completed_leaves", [])
@@ -462,6 +473,76 @@ def restore_backup(
             else:
                 warnings.append(f"Skipped flashcard for non-existent leaf: {leaf_id}")
 
+    # 12. Restore Practice Questions (Schema 2.2+)
+    valid_question_nodes = valid_leaves | valid_modules
+    raw_questions = backup_data.get("practice_questions", [])
+    restored_questions_count = 0
+    if isinstance(raw_questions, list):
+        for q_info in raw_questions:
+            if not isinstance(q_info, dict):
+                continue
+            n_id = q_info.get("node_id")
+            if n_id in valid_question_nodes:
+                q_text = str(q_info.get("question_text", "")).strip()
+                if not q_text:
+                    continue
+                q_year = q_info.get("exam_year")
+                if q_year is not None:
+                    try:
+                        q_year = int(q_year)
+                        if q_year < 1990 or q_year > 2100:
+                            q_year = None
+                    except (ValueError, TypeError):
+                        q_year = None
+                p_label = q_info.get("paper_label")
+                if p_label is not None:
+                    p_label = str(p_label).strip()[:80] or None
+                diff = q_info.get("difficulty", "medium")
+                if diff not in ("easy", "medium", "hard"):
+                    diff = "medium"
+                marks = q_info.get("marks")
+                if marks is not None:
+                    try:
+                        marks = float(marks)
+                        if marks <= 0 or marks > 500:
+                            marks = None
+                    except (ValueError, TypeError):
+                        marks = None
+                readiness = q_info.get("readiness_status", "unattempted")
+                if readiness not in ("unattempted", "needs_practice", "solved"):
+                    readiness = "unattempted"
+                ans_notes = q_info.get("answer_notes")
+                if ans_notes is not None:
+                    ans_notes = str(ans_notes)[:8000]
+
+                if mode == "merge":
+                    norm_label = (p_label or "").strip().lower()
+                    fp = f"{n_id}:{q_text.lower()}:{q_year or ''}:{norm_label}"
+                    if fp in existing_question_fps:
+                        warnings.append(f"Skipped duplicate practice question for node: {n_id}")
+                        continue
+                    existing_question_fps.add(fp)
+
+                session.add(
+                    PracticeQuestion(
+                        id=f"pq_{uuid.uuid4().hex[:12]}",
+                        syllabus_id=eff_syllabus_id,
+                        node_id=n_id,
+                        question_text=q_text,
+                        answer_notes=ans_notes,
+                        exam_year=q_year,
+                        paper_label=p_label,
+                        difficulty=diff,
+                        marks=marks,
+                        readiness_status=readiness,
+                        created_at=now_dt,
+                        updated_at=now_dt,
+                    )
+                )
+                restored_questions_count += 1
+            else:
+                warnings.append(f"Skipped practice question for non-existent node: {n_id}")
+
     session.flush()
 
     return BackupRestoreResult(
@@ -474,6 +555,7 @@ def restore_backup(
         restored_revision_schedules=restored_schedules_count,
         restored_academic_plans=restored_plans_count,
         restored_flashcards=restored_flashcards_count,
+        restored_practice_questions=restored_questions_count,
         mode=mode,
         source_schema_version=schema_version,
         warnings=warnings,

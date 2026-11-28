@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  FileQuestion,
   FileText,
   Folder,
   GraduationCap,
@@ -52,6 +53,8 @@ export interface SyllabusTreeProps {
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
+  questionCounts?: Record<string, number>;
+  onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 
@@ -179,6 +182,8 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
   onOpenFlashcards,
   onOpenStudyAssistant,
   onStartFocus,
+  questionCounts,
+  onOpenQuestions,
 }) => {
   const completedSet = new Set(completedLeafIds);
 
@@ -308,6 +313,8 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
             onOpenFlashcards={onOpenFlashcards}
             onOpenStudyAssistant={onOpenStudyAssistant}
             onStartFocus={onStartFocus}
+            questionCounts={questionCounts}
+            onOpenQuestions={onOpenQuestions}
           />
         );
       })}
@@ -371,6 +378,8 @@ interface YearCardProps {
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
+  questionCounts?: Record<string, number>;
+  onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const YearCard: React.FC<YearCardProps> = ({
@@ -400,6 +409,8 @@ const YearCard: React.FC<YearCardProps> = ({
   onOpenFlashcards,
   onOpenStudyAssistant,
   onStartFocus,
+  questionCounts,
+  onOpenQuestions,
 }) => {
   const contentId = `year-content-${year.id}`;
   const isTarget = highlightedNodeId === year.id;
@@ -484,6 +495,8 @@ const YearCard: React.FC<YearCardProps> = ({
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
               onStartFocus={onStartFocus}
+            questionCounts={questionCounts}
+            onOpenQuestions={onOpenQuestions}
             />
           ))}
         </div>
@@ -518,6 +531,8 @@ interface SemesterCardProps {
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
+  questionCounts?: Record<string, number>;
+  onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const SemesterCard: React.FC<SemesterCardProps> = ({
@@ -543,6 +558,8 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
   onOpenFlashcards,
   onOpenStudyAssistant,
   onStartFocus,
+  questionCounts,
+  onOpenQuestions,
 }) => {
   const semLeaves = getSemesterLeaves(sem);
   const semState = getBranchState(semLeaves);
@@ -642,6 +659,8 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
               onStartFocus={onStartFocus}
+            questionCounts={questionCounts}
+            onOpenQuestions={onOpenQuestions}
             />
           ))}
         </div>
@@ -676,6 +695,8 @@ interface SubjectCardProps {
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
+  questionCounts?: Record<string, number>;
+  onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const SubjectCard: React.FC<SubjectCardProps> = ({
@@ -701,6 +722,8 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
   onOpenFlashcards,
   onOpenStudyAssistant,
   onStartFocus,
+  questionCounts,
+  onOpenQuestions,
 }) => {
   const isEnrolled = isSubjectEnrolled(subj);
   const subjLeaves = getSubjectLeaves(subj, isEnrolled);
@@ -880,6 +903,8 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
               onStartFocus={onStartFocus}
+            questionCounts={questionCounts}
+            onOpenQuestions={onOpenQuestions}
             />
           ))}
         </div>
@@ -909,6 +934,8 @@ interface ModuleCardProps {
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
+  questionCounts?: Record<string, number>;
+  onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const ModuleCard: React.FC<ModuleCardProps> = ({
@@ -929,6 +956,8 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
   onOpenFlashcards,
   onOpenStudyAssistant,
   onStartFocus,
+  questionCounts,
+  onOpenQuestions,
 }) => {
   const modLeaves = getModuleLeaves(mod);
   const modState = getBranchState(modLeaves);
@@ -1042,6 +1071,37 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
                 )}
               </button>
             )}
+
+            {/* Module Practice Questions Button */}
+            {onOpenQuestions && (
+              <button
+                type="button"
+                data-testid={`questions-btn-${mod.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenQuestions(mod.id, 'module', mod.title);
+                }}
+                className={`px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                  (questionCounts?.[mod.id] || 0) > 0
+                    ? 'bg-violet-500/10 text-violet-600 dark:text-violet-300 border border-violet-500/30 hover:bg-violet-500/20'
+                    : 'text-[var(--text-muted)] hover:text-violet-600 dark:hover:text-violet-300 hover:bg-[var(--bg-surface-hover)] border border-transparent'
+                }`}
+                title={
+                  (questionCounts?.[mod.id] || 0) > 0
+                    ? `${questionCounts![mod.id]} practice question(s) attached`
+                    : 'View / Add PYQs & practice questions'
+                }
+                aria-label={`Open practice questions for module ${mod.title}`}
+              >
+                <FileQuestion className="w-3 h-3" />
+                <span>PYQs</span>
+                {(questionCounts?.[mod.id] || 0) > 0 && (
+                  <span className="ml-0.5 px-1 py-0.2 text-[9px] font-bold rounded-full bg-violet-600 text-white">
+                    {questionCounts![mod.id]}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1070,6 +1130,8 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
               onOpenFlashcards={onOpenFlashcards}
               onOpenStudyAssistant={onOpenStudyAssistant}
               onStartFocus={onStartFocus}
+            questionCounts={questionCounts}
+            onOpenQuestions={onOpenQuestions}
             />
           ))}
         </div>
@@ -1094,6 +1156,8 @@ interface TopicLeafRowProps {
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onOpenStudyAssistant?: (leafId: string, leafTitle: string) => void;
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
+  questionCounts?: Record<string, number>;
+  onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
@@ -1109,6 +1173,8 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
   onOpenFlashcards,
   onOpenStudyAssistant,
   onStartFocus,
+  questionCounts,
+  onOpenQuestions,
 }) => {
   const checkboxId = useId();
   const isTarget = highlightedNodeId === topic.id;
@@ -1207,6 +1273,29 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
           >
             <Link2 className="w-3.5 h-3.5" />
             {resourceCount > 0 && <span className="font-semibold text-[9px] tabular-nums">{resourceCount}</span>}
+          </button>
+        )}
+
+        {onOpenQuestions && (
+          <button
+            type="button"
+            data-testid={`questions-btn-${topic.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenQuestions(topic.id, 'subtopic', topic.title);
+            }}
+            className={`min-h-[44px] min-w-[36px] sm:min-h-0 sm:min-w-0 px-2 sm:px-1.5 py-1 sm:py-0.5 rounded-md text-[10px] flex items-center justify-center gap-1 transition-colors cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-violet-500/50 ${
+              (questionCounts?.[topic.id] || 0) > 0
+                ? 'text-violet-600 dark:text-violet-300 bg-violet-500/10 border border-violet-500/30 hover:bg-violet-500/20'
+                : 'text-[var(--text-muted)] hover:text-violet-600 dark:hover:text-violet-300 hover:bg-[var(--bg-surface-hover)] border border-transparent'
+            }`}
+            title={(questionCounts?.[topic.id] || 0) > 0 ? `${questionCounts![topic.id]} practice question(s) attached` : 'Add PYQs / practice questions'}
+            aria-label={`Questions for ${topic.title}`}
+          >
+            <FileQuestion className="w-3.5 h-3.5" />
+            {(questionCounts?.[topic.id] || 0) > 0 && (
+              <span className="font-semibold text-[9px] tabular-nums">{questionCounts![topic.id]}</span>
+            )}
           </button>
         )}
 

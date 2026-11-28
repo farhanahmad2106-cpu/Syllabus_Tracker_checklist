@@ -4,6 +4,7 @@ import {
   deleteSyllabus,
   fetchHealth,
   fetchParseReview,
+  fetchPracticeQuestions,
   fetchSyllabiList,
   fetchSyllabus,
   fetchSyllabusNotes,
@@ -64,6 +65,7 @@ export function useSyllabus() {
   const [syllabusResources, setSyllabusResources] = useState<TopicResource[]>([]);
   const [noteLeafIds, setNoteLeafIds] = useState<Set<string>>(new Set());
   const [resourceCounts, setResourceCounts] = useState<Record<string, number>>({});
+  const [questionCounts, setQuestionCounts] = useState<Record<string, number>>({});
   const [activeNoteLeaf, setActiveNoteLeaf] = useState<{ id: string; title: string } | null>(null);
   const [activeResourceNode, setActiveResourceNode] = useState<{
     id: string;
@@ -78,12 +80,14 @@ export function useSyllabus() {
       setSyllabusResources([]);
       setNoteLeafIds(new Set());
       setResourceCounts({});
+      setQuestionCounts({});
       return;
     }
     try {
-      const [notes, resources] = await Promise.all([
+      const [notes, resources, questionsList] = await Promise.all([
         fetchSyllabusNotes(sId).catch(() => []),
         fetchSyllabusResources(sId).catch(() => []),
+        fetchPracticeQuestions(sId).catch(() => ({ questions: [], node_counts: {} })),
       ]);
 
       if (activeSyllabusIdRef.current === sId) {
@@ -95,6 +99,7 @@ export function useSyllabus() {
           counts[r.node_id] = (counts[r.node_id] || 0) + 1;
         });
         setResourceCounts(counts);
+        setQuestionCounts(questionsList.node_counts || {});
       }
     } catch (err) {
       console.error('Failed to load notes or resources:', err);
@@ -612,6 +617,13 @@ export function useSyllabus() {
     }));
   }, []);
 
+  const handleQuestionCountChange = useCallback((nodeId: string, count: number) => {
+    setQuestionCounts((prev) => ({
+      ...prev,
+      [nodeId]: count,
+    }));
+  }, []);
+
   const clearError = () => setError(null);
 
   return {
@@ -620,6 +632,7 @@ export function useSyllabus() {
     pacingData,
     noteLeafIds,
     resourceCounts,
+    questionCounts,
     syllabusNotes,
     syllabusResources,
     activeNoteLeaf,
@@ -651,12 +664,14 @@ export function useSyllabus() {
     openResourceModal,
     closeResourceModal,
     handleResourceCountChange,
+    handleQuestionCountChange,
     clearActive: () => {
       activeSyllabusIdRef.current = null;
       setActiveSyllabus(null);
       setPacingData({});
       setNoteLeafIds(new Set());
       setResourceCounts({});
+      setQuestionCounts({});
       setSyllabusNotes([]);
       setSyllabusResources([]);
       setActiveNoteLeaf(null);

@@ -314,6 +314,7 @@ export interface BackupRestoreResult {
   restored_revision_schedules?: number;
   restored_academic_plans?: number;
   restored_flashcards?: number;
+  restored_practice_questions?: number;
   mode?: string;
   source_schema_version?: string;
   warnings: string[];
@@ -763,6 +764,79 @@ export interface SharedSyllabusSnapshot {
   years: SharedAcademicYear[];
   analytics: SharedProgressAnalytics;
   resources?: SharedResourceItem[] | null;
+}
+
+// ===========================================================================
+// Phase 15 Cycle C: Practice Question Bank Types
+// ===========================================================================
+
+export type PracticeQuestionDifficulty = 'easy' | 'medium' | 'hard';
+export type PracticeQuestionReadiness = 'unattempted' | 'needs_practice' | 'solved';
+
+export interface PracticeQuestion {
+  id: string;
+  syllabus_id: string;
+  node_id: string;
+  question_text: string;
+  answer_notes?: string | null;
+  exam_year?: number | null;
+  paper_label?: string | null;
+  difficulty: PracticeQuestionDifficulty;
+  marks?: number | null;
+  readiness_status: PracticeQuestionReadiness;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PracticeQuestionCreate {
+  node_id: string;
+  question_text: string;
+  answer_notes?: string | null;
+  exam_year?: number | null;
+  paper_label?: string | null;
+  difficulty?: PracticeQuestionDifficulty;
+  marks?: number | null;
+  readiness_status?: PracticeQuestionReadiness;
+}
+
+export interface PracticeQuestionUpdate {
+  question_text?: string;
+  answer_notes?: string | null;
+  exam_year?: number | null;
+  paper_label?: string | null;
+  difficulty?: PracticeQuestionDifficulty;
+  marks?: number | null;
+  readiness_status?: PracticeQuestionReadiness;
+}
+
+export interface PracticeQuestionSummary {
+  total: number;
+  unattempted: number;
+  needs_practice: number;
+  solved: number;
+  readiness_percent: number;
+}
+
+export interface PracticeQuestionListResponse {
+  questions: PracticeQuestion[];
+  summary: PracticeQuestionSummary;
+  node_counts: Record<string, number>;
+}
+
+export interface SubjectQuestionReadiness {
+  subject_id: string;
+  subject_name: string;
+  is_enrolled: boolean;
+  total_questions: number;
+  solved_questions: number;
+  needs_practice_questions: number;
+  unattempted_questions: number;
+  readiness_percent: number;
+}
+
+export interface ExamReadinessAnalyticsResponse {
+  overall: PracticeQuestionSummary;
+  by_subject: SubjectQuestionReadiness[];
 }
 
 

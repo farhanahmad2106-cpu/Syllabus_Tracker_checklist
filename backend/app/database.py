@@ -4,7 +4,7 @@ import json
 import os
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Generator, List, Optional, Set, Tuple
+from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
 from sqlalchemy import create_engine, event, select, delete, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -22,6 +22,7 @@ from backend.app.models import (
     Base,
     CompletionEvent,
     LeafCompletionRecord,
+    PracticeQuestion,
     RevisionEvent,
     RevisionSchedule,
     StudyFlashcard,
@@ -204,6 +205,19 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
                     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_study_session_syllabus_node ON study_session_events (syllabus_id, node_id)"))
                     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_study_session_syllabus_completed ON study_session_events (syllabus_id, completed_at)"))
                     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_study_session_syllabus_client_session_id ON study_session_events (syllabus_id, client_session_id) WHERE client_session_id IS NOT NULL"))
+                    conn.commit()
+                except Exception:
+                    pass
+
+            # Phase 15 Cycle C: Practice Questions Table
+            pq_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='practice_questions'"))
+            if not pq_check.fetchone():
+                PracticeQuestion.__table__.create(bind=conn, checkfirst=True)
+                conn.commit()
+            else:
+                try:
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_practice_questions_syllabus_node ON practice_questions (syllabus_id, node_id)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_practice_questions_syllabus_readiness ON practice_questions (syllabus_id, readiness_status)"))
                     conn.commit()
                 except Exception:
                     pass
@@ -1606,6 +1620,229 @@ def get_syllabus_by_share_token_hash(
         SyllabusRecord.share_enabled == True,
     )
     return session.scalars(stmt).first()
+
+
+# ===========================================================================
+# Phase 15 Cycle C: Practice Questions Helpers
+# ===========================================================================
+
+def validate_practice_question_node(
+    session: Session, syllabus_id: str, node_id: str
+) -> Tuple[str, str, str, bool]:
+    """
+    Validate that node_id belongs to syllabus_id as a Tier-4 Module or Tier-5 Subtopic.
+    Returns (node_tier, node_title, subject_id, is_enrolled).
+    Raises SyllabusNotFoundError if syllabus not found.
+    Raises InvalidNodeError if node_id is invalid or belongs to Tier 1, 2, or 3.
+    """
+    from backend.app.exceptions import InvalidNodeError, SyllabusNotFoundError
+    from backend.app.progress import is_subject_enrolled
+
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    raw_data = json.loads(str(rec.hierarchy_json))
+    syllabus = HierarchicalSyllabus.model_validate(raw_data)
+
+    for yr in syllabus.years:
+        if yr.id == node_id:
+            raise InvalidNodeError(
+                node_id,
+                f"Target node '{node_id}' is a Tier-1 Academic Year. Practice questions may only attach to Tier-4 Modules or Tier-5 Subtopics.",
+            )
+        for sem in yr.semesters:
+            if sem.id == node_id:
+                raise InvalidNodeError(
+                    node_id,
+                    f"Target node '{node_id}' is a Tier-2 Semester. Practice questions may only attach to Tier-4 Modules or Tier-5 Subtopics.",
+                )
+            for subj in sem.subjects:
+                if subj.id == node_id:
+                    raise InvalidNodeError(
+                        node_id,
+                        f"Target node '{node_id}' is a Tier-3 Subject. Practice questions may only attach to Tier-4 Modules or Tier-5 Subtopics.",
+                    )
+                enrolled = is_subject_enrolled(subj)
+                for mod in subj.modules:
+                    if mod.id == node_id:
+                        return "module", mod.title, subj.id, enrolled
+                    for top in mod.topics:
+                        if top.id == node_id:
+                            return "subtopic", top.title, subj.id, enrolled
+
+    raise InvalidNodeError(node_id, f"Target node '{node_id}' is not a valid Tier-4 module or Tier-5 subtopic in syllabus '{syllabus_id}'")
+
+
+def get_practice_questions(
+    session: Session,
+    syllabus_id: str,
+    node_id: Optional[str] = None,
+) -> List[PracticeQuestion]:
+    """Retrieve practice questions for a syllabus, optionally filtered by node_id."""
+    stmt = select(PracticeQuestion).where(PracticeQuestion.syllabus_id == syllabus_id)
+    if node_id:
+        stmt = stmt.where(PracticeQuestion.node_id == node_id)
+    stmt = stmt.order_by(PracticeQuestion.created_at.desc())
+    return list(session.scalars(stmt).all())
+
+
+def get_practice_question(
+    session: Session,
+    syllabus_id: str,
+    question_id: str,
+) -> Optional[PracticeQuestion]:
+    """Retrieve a single practice question by ID within a syllabus."""
+    stmt = select(PracticeQuestion).where(
+        PracticeQuestion.syllabus_id == syllabus_id,
+        PracticeQuestion.id == question_id,
+    )
+    return session.scalars(stmt).first()
+
+
+def create_practice_question(
+    session: Session,
+    question: PracticeQuestion,
+) -> PracticeQuestion:
+    """Persist a new practice question."""
+    session.add(question)
+    session.flush()
+    return question
+
+
+def update_practice_question(
+    session: Session,
+    question: PracticeQuestion,
+    **fields: Any,
+) -> PracticeQuestion:
+    """Update fields on an existing practice question."""
+    for key, value in fields.items():
+        if hasattr(question, key):
+            setattr(question, key, value)
+    question.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return question
+
+
+def delete_practice_question(
+    session: Session,
+    syllabus_id: str,
+    question_id: str,
+) -> bool:
+    """Delete a practice question if found."""
+    question = get_practice_question(session, syllabus_id, question_id)
+    if not question:
+        return False
+    session.delete(question)
+    session.flush()
+    return True
+
+
+def get_practice_questions_node_counts(
+    session: Session,
+    syllabus_id: str,
+) -> Dict[str, int]:
+    """Return map of node_id to number of practice questions attached."""
+    from sqlalchemy import func
+    stmt = (
+        select(PracticeQuestion.node_id, func.count(PracticeQuestion.id))
+        .where(PracticeQuestion.syllabus_id == syllabus_id)
+        .group_by(PracticeQuestion.node_id)
+    )
+    rows = session.execute(stmt).all()
+    return {str(row[0]): int(row[1]) for row in rows}
+
+
+def get_exam_readiness_analytics(
+    session: Session, syllabus_id: str
+) -> Dict[str, Any]:
+    """
+    Compute question bank readiness aggregated across enrolled subjects and broken down by subject.
+    Questions attached to unenrolled electives are excluded from active rollups.
+    """
+    from backend.app.exceptions import SyllabusNotFoundError
+    from backend.app.progress import is_subject_enrolled
+
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    raw_data = json.loads(str(rec.hierarchy_json))
+    syllabus = HierarchicalSyllabus.model_validate(raw_data)
+
+    node_subject_map: Dict[str, Tuple[str, bool]] = {}
+    subjects_info: Dict[str, Dict[str, Any]] = {}
+
+    for yr in syllabus.years:
+        for sem in yr.semesters:
+            for subj in sem.subjects:
+                enrolled = is_subject_enrolled(subj)
+                subjects_info[subj.id] = {
+                    "subject_id": subj.id,
+                    "subject_name": subj.title,
+                    "is_enrolled": enrolled,
+                    "total_questions": 0,
+                    "solved_questions": 0,
+                    "needs_practice_questions": 0,
+                    "unattempted_questions": 0,
+                    "readiness_percent": 0.0,
+                }
+                for mod in subj.modules:
+                    node_subject_map[mod.id] = (subj.id, enrolled)
+                    for top in mod.topics:
+                        node_subject_map[top.id] = (subj.id, enrolled)
+
+    all_questions = session.scalars(
+        select(PracticeQuestion).where(PracticeQuestion.syllabus_id == syllabus_id)
+    ).all()
+
+    overall_total = 0
+    overall_solved = 0
+    overall_needs_practice = 0
+    overall_unattempted = 0
+
+    for q in all_questions:
+        mapping = node_subject_map.get(q.node_id)
+        if not mapping:
+            continue
+        subj_id, enrolled = mapping
+        if not enrolled:
+            # Exclude unenrolled electives from active readiness rollups
+            continue
+
+        subj_stat = subjects_info[subj_id]
+        subj_stat["total_questions"] += 1
+        overall_total += 1
+
+        if q.readiness_status == "solved":
+            subj_stat["solved_questions"] += 1
+            overall_solved += 1
+        elif q.readiness_status == "needs_practice":
+            subj_stat["needs_practice_questions"] += 1
+            overall_needs_practice += 1
+        else:
+            subj_stat["unattempted_questions"] += 1
+            overall_unattempted += 1
+
+    for subj_id, s in subjects_info.items():
+        t = s["total_questions"]
+        sol = s["solved_questions"]
+        s["readiness_percent"] = round((sol / t) * 100.0, 1) if t > 0 else 0.0
+
+    overall_pct = round((overall_solved / overall_total) * 100.0, 1) if overall_total > 0 else 0.0
+
+    return {
+        "overall": {
+            "total": overall_total,
+            "solved": overall_solved,
+            "needs_practice": overall_needs_practice,
+            "unattempted": overall_unattempted,
+            "readiness_percent": overall_pct,
+        },
+        "by_subject": [
+            s for s in subjects_info.values() if s["is_enrolled"]
+        ],
+    }
 
 
 

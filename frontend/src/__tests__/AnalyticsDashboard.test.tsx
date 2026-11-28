@@ -11,6 +11,15 @@ vi.mock('../lib/api', () => ({
   fetchSyllabusAnalytics: vi.fn(),
   fetchDueRevisions: vi.fn(),
   fetchAcademicPlan: vi.fn(),
+  fetchExamReadinessAnalytics: vi.fn().mockResolvedValue({
+    syllabus_id: 'syl_test_1',
+    total_questions: 0,
+    unattempted_count: 0,
+    needs_practice_count: 0,
+    solved_count: 0,
+    readiness_percentage: 0,
+    by_subject: [],
+  }),
   submitRevisionReview: vi.fn(),
   fetchSyllabus: vi.fn().mockResolvedValue({
     syllabus: {

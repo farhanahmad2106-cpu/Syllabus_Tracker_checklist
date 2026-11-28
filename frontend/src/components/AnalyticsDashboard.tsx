@@ -17,11 +17,13 @@ import {
   Info,
   Compass,
   Timer,
+  FileQuestion,
 } from 'lucide-react';
 import {
   exportSyllabusIcs,
   fetchAcademicPlan,
   fetchDueRevisions,
+  fetchExamReadinessAnalytics,
   fetchSyllabusAnalytics,
   fetchSyllabus,
   fetchSyllabusPacing,
@@ -33,6 +35,7 @@ import { CurriculumMasteryMap } from './CurriculumMasteryMap';
 import type {
   AcademicPlanResponse,
   DueRevisionItem,
+  ExamReadinessAnalyticsResponse,
   HierarchicalSyllabus,
   PacingMetrics,
   Subject,
@@ -80,6 +83,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   const [dueRevisions, setDueRevisions] = useState<DueRevisionItem[]>([]);
   const [totalDue, setTotalDue] = useState<number>(0);
   const [academicPlan, setAcademicPlan] = useState<AcademicPlanResponse | null>(academicPlanProp || null);
+  const [examReadiness, setExamReadiness] = useState<ExamReadinessAnalyticsResponse | null>(null);
   const [fetchedSyllabus, setFetchedSyllabus] = useState<HierarchicalSyllabus | null>(syllabusProp || null);
   const [fetchedCompletedLeafIds, setFetchedCompletedLeafIds] = useState<string[]>(completedLeafIdsProp || []);
   const [fetchedPacingData, setFetchedPacingData] = useState<Record<string, PacingMetrics>>({});
@@ -145,16 +149,18 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       setError(null);
 
       try {
-        const [analyticsRes, revisionsRes, planRes] = await Promise.all([
+        const [analyticsRes, revisionsRes, planRes, readinessRes] = await Promise.all([
           fetchSyllabusAnalytics(syllabusId),
           fetchDueRevisions(syllabusId, includeUpcoming, 50),
           fetchAcademicPlan(syllabusId).catch(() => null),
+          fetchExamReadinessAnalytics(syllabusId).catch(() => null),
         ]);
 
         setAnalytics(analyticsRes);
         setDueRevisions(revisionsRes.items);
         setTotalDue(revisionsRes.total_due);
         if (planRes) setAcademicPlan(planRes);
+        if (readinessRes) setExamReadiness(readinessRes);
 
         // Cache snapshot in localStorage for offline resilience
         try {
@@ -165,6 +171,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
               dueRevisions: revisionsRes.items,
               totalDue: revisionsRes.total_due,
               academicPlan: planRes,
+              examReadiness: readinessRes,
               cachedAt: Date.now(),
             })
           );
@@ -181,6 +188,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             setDueRevisions(parsed.dueRevisions || []);
             setTotalDue(parsed.totalDue || 0);
             if (parsed.academicPlan) setAcademicPlan(parsed.academicPlan);
+            if (parsed.examReadiness) setExamReadiness(parsed.examReadiness);
             setError(
               'Operating in offline preview mode. Displaying cached study analytics.'
             );
@@ -457,8 +465,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         )
       ) : (
         <>
-          {/* Section 1: KPI Summary Cards (5 Cards Grid) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          {/* Section 1: KPI Summary Cards (6 Cards Grid) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         {/* Card 1: Overall Completion */}
         <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs space-y-2">
           <div className="flex items-center justify-between text-[var(--text-muted)] text-xs font-medium">
@@ -584,6 +592,30 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           <p className="text-[11px] text-[var(--text-muted)]">
             Interval $\ge$ 21 days or 3+ consecutive successful reviews
           </p>
+        </div>
+
+        {/* Card 6: Exam Question Readiness */}
+        <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs space-y-2" data-testid="kpi-exam-readiness">
+          <div className="flex items-center justify-between text-[var(--text-muted)] text-xs font-medium">
+            <span>Exam Readiness</span>
+            <FileQuestion className="w-4 h-4 text-violet-500" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-[var(--text-primary)] tabular-nums">
+              {examReadiness ? `${Math.round(examReadiness.overall.readiness_percent)}%` : '0%'}
+            </span>
+            <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+              {examReadiness ? `${examReadiness.overall.solved}/${examReadiness.overall.total}` : '0/0'} solved
+            </span>
+          </div>
+          <div className="w-full bg-[var(--bg-surface-hover)] rounded-full h-1.5 overflow-hidden">
+            <div
+              className="bg-violet-500 h-1.5 rounded-full transition-all duration-300"
+              style={{
+                width: `${examReadiness?.overall.readiness_percent ?? 0}%`,
+              }}
+            />
+          </div>
         </div>
       </div>
 
@@ -1393,6 +1425,107 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             <p>
               Set exam target dates in the curriculum view to activate
               pacing velocity forecasting and risk alerts.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Section 6: Exam Question Bank Readiness & Past-Paper Progress */}
+      <div className="p-5 sm:p-6 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl shadow-xs space-y-4" data-testid="section-exam-readiness">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+              <FileQuestion className="w-4 h-4 text-violet-500" />
+              <span>Exam Question Bank Readiness & Past-Paper Progress</span>
+            </h3>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              Practice questions and past-paper problems mapped to syllabus modules and subtopics (enrolled courses only).
+            </p>
+          </div>
+          {examReadiness && examReadiness.overall.total > 0 && (
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20 self-start sm:self-auto tabular-nums">
+              {Math.round(examReadiness.overall.readiness_percent)}% Exam Ready
+            </span>
+          )}
+        </div>
+
+        {examReadiness && examReadiness.overall.total > 0 ? (
+          <div className="space-y-4 pt-1">
+            {/* Aggregate Progress Stats */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-[var(--bg-surface-hover)] space-y-1">
+                <span className="text-[11px] text-[var(--text-muted)]">Total Questions</span>
+                <p className="text-lg font-bold text-[var(--text-primary)] tabular-nums">
+                  {examReadiness.overall.total}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1">
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">Solved / Confident</span>
+                <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {examReadiness.overall.solved}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1">
+                <span className="text-[11px] text-amber-600 dark:text-amber-400">Needs Practice</span>
+                <p className="text-lg font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                  {examReadiness.overall.needs_practice}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-500/10 border border-slate-500/20 space-y-1">
+                <span className="text-[11px] text-[var(--text-muted)]">Unattempted</span>
+                <p className="text-lg font-bold text-[var(--text-secondary)] tabular-nums">
+                  {examReadiness.overall.unattempted}
+                </p>
+              </div>
+            </div>
+
+            {/* Subject-by-Subject Breakdown */}
+            {examReadiness.by_subject.length > 0 && (
+              <div className="space-y-2 pt-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Subject Question Readiness
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {examReadiness.by_subject.map((subj) => (
+                    <div
+                      key={subj.subject_id}
+                      className="p-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/60 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {subj.subject_name}
+                        </span>
+                        <span className="text-[11px] font-bold text-violet-600 dark:text-violet-400 tabular-nums">
+                          {Math.round(subj.readiness_percent)}%
+                        </span>
+                      </div>
+
+                      <div className="w-full bg-[var(--bg-surface-hover)] rounded-full h-1.5 overflow-hidden">
+                        <div
+                          className="bg-violet-500 h-1.5 rounded-full transition-all duration-300"
+                          style={{ width: `${subj.readiness_percent}%` }}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] pt-0.5">
+                        <span>
+                          {subj.solved_questions}/{subj.total_questions} questions solved
+                        </span>
+                        <span className="text-[10px] text-[var(--text-secondary)]">
+                          {subj.needs_practice_questions} needs practice • {subj.unattempted_questions} unattempted
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="py-6 text-center text-xs text-[var(--text-muted)] space-y-1">
+            <p>No practice questions or past-paper problems mapped yet.</p>
+            <p>
+              Attach questions to modules or subtopics in the curriculum tree to track exam readiness.
             </p>
           </div>
         )}

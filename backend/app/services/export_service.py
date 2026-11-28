@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Set
 from urllib.parse import quote
 
 from backend.app.models import (
+    PracticeQuestion,
     RevisionSchedule,
     StudyFlashcard,
     SubjectAcademicPlan,
@@ -159,6 +160,7 @@ def build_json_backup(
     revision_schedules: Optional[List[RevisionSchedule]] = None,
     academic_plans: Optional[List[SubjectAcademicPlan]] = None,
     flashcards: Optional[List[StudyFlashcard]] = None,
+    practice_questions: Optional[List[PracticeQuestion]] = None,
 ) -> Dict[str, Any]:
     """Generate a structured, portable JSON backup adhering to Schema 2.2."""
     enrolled_ids = [
@@ -170,12 +172,20 @@ def build_json_backup(
     ]
 
     valid_leaves = set(get_all_leaf_ids(syllabus))
+    valid_modules = {
+        m.id
+        for yr in syllabus.years
+        for sem in yr.semesters
+        for s in sem.subjects
+        for m in s.modules
+    }
     valid_subjects = {
         s.id
         for yr in syllabus.years
         for sem in yr.semesters
         for s in sem.subjects
     }
+    valid_question_nodes = valid_leaves | valid_modules
 
     resources_data = []
     if options.include_resources:
@@ -248,6 +258,25 @@ def build_json_backup(
                     "updated_at": fc.updated_at.isoformat() if hasattr(fc.updated_at, "isoformat") else str(fc.updated_at),
                 })
 
+    # Schema 2.2+ Practice Questions
+    practice_questions_data = []
+    if practice_questions:
+        for pq in practice_questions:
+            if pq.node_id in valid_question_nodes:
+                practice_questions_data.append({
+                    "id": pq.id,
+                    "node_id": pq.node_id,
+                    "question_text": pq.question_text,
+                    "answer_notes": pq.answer_notes,
+                    "exam_year": pq.exam_year,
+                    "paper_label": pq.paper_label,
+                    "difficulty": pq.difficulty,
+                    "marks": pq.marks,
+                    "readiness_status": pq.readiness_status,
+                    "created_at": pq.created_at.isoformat() if hasattr(pq.created_at, "isoformat") else str(pq.created_at),
+                    "updated_at": pq.updated_at.isoformat() if hasattr(pq.updated_at, "isoformat") else str(pq.updated_at),
+                })
+
     now_iso = datetime.now(timezone.utc).isoformat()
 
     envelope = BackupEnvelope(
@@ -271,6 +300,7 @@ def build_json_backup(
         revision_schedules=revisions_data,
         academic_plans=academic_plans_data,
         flashcards=flashcards_data,
+        practice_questions=practice_questions_data,
         metadata={
             "source_filename": syllabus.source_filename,
             "options": options.model_dump(),
@@ -290,6 +320,7 @@ def generate_json_backup(
     revision_schedules: Optional[List[RevisionSchedule]] = None,
     academic_plans: Optional[List[SubjectAcademicPlan]] = None,
     flashcards: Optional[List[StudyFlashcard]] = None,
+    practice_questions: Optional[List[PracticeQuestion]] = None,
 ) -> Dict[str, Any]:
     """Backward-compatible alias for build_json_backup."""
     return build_json_backup(
@@ -302,6 +333,7 @@ def generate_json_backup(
         revision_schedules=revision_schedules,
         academic_plans=academic_plans,
         flashcards=flashcards,
+        practice_questions=practice_questions,
     )
 
 

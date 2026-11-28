@@ -11,6 +11,7 @@ import type {
   CalendarExportOptions,
   CalendarFeedTokenResponse,
   DueRevisionsResponse,
+  ExamReadinessAnalyticsResponse,
   ExportOptions,
   FlashcardGenerationResponse,
   GroundedStudyAnswer,
@@ -18,6 +19,10 @@ import type {
   IngestUrlPayload,
   PacingMetrics,
   ParseReviewResponse,
+  PracticeQuestion,
+  PracticeQuestionCreate,
+  PracticeQuestionListResponse,
+  PracticeQuestionUpdate,
   ReviewRatingRequest,
   ReviewRatingResponse,
   ScrapePreview,
@@ -1099,6 +1104,90 @@ export async function fetchSharedSyllabus(
     }
   );
   return handleResponse<SharedSyllabusSnapshot>(res);
+}
+
+// ===========================================================================
+// Phase 15 Cycle C: Practice Question Bank API
+// ===========================================================================
+
+export async function fetchPracticeQuestions(
+  syllabusId: string,
+  nodeId?: string,
+  signal?: AbortSignal
+): Promise<PracticeQuestionListResponse> {
+  const query = nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : '';
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/questions${query}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<PracticeQuestionListResponse>(res);
+}
+
+export async function createPracticeQuestion(
+  syllabusId: string,
+  payload: PracticeQuestionCreate,
+  signal?: AbortSignal
+): Promise<PracticeQuestion> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/questions`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }
+  );
+  return handleResponse<PracticeQuestion>(res);
+}
+
+export async function updatePracticeQuestion(
+  syllabusId: string,
+  questionId: string,
+  payload: PracticeQuestionUpdate,
+  signal?: AbortSignal
+): Promise<PracticeQuestion> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/questions/${encodeURIComponent(questionId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }
+  );
+  return handleResponse<PracticeQuestion>(res);
+}
+
+export async function deletePracticeQuestion(
+  syllabusId: string,
+  questionId: string,
+  signal?: AbortSignal
+): Promise<{ deleted: boolean; question_id: string }> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/questions/${encodeURIComponent(questionId)}`,
+    {
+      method: 'DELETE',
+      signal,
+    }
+  );
+  return handleResponse<{ deleted: boolean; question_id: string }>(res);
+}
+
+export async function fetchExamReadinessAnalytics(
+  syllabusId: string,
+  signal?: AbortSignal
+): Promise<ExamReadinessAnalyticsResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/questions/readiness`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<ExamReadinessAnalyticsResponse>(res);
 }
 
 

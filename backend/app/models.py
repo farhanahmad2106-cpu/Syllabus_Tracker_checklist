@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timezone
 from typing import Optional
+from uuid import uuid4
 from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Integer, Boolean, UniqueConstraint, CheckConstraint, Index
 from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
 from sqlmodel import SQLModel, Field as DBField, Relationship
@@ -491,6 +492,81 @@ class StudySessionEvent(SQLModel, table=True):
     )
 
 
+class PracticeQuestion(SQLModel, table=True):
+    """Past-paper or practice question mapped to a Tier-4 Module or Tier-5 Subtopic Leaf."""
+    __tablename__ = "practice_questions"
+    __table_args__ = (
+        Index("ix_practice_questions_syllabus_node", "syllabus_id", "node_id"),
+        Index("ix_practice_questions_syllabus_readiness", "syllabus_id", "readiness_status"),
+        CheckConstraint("readiness_status IN ('unattempted', 'needs_practice', 'solved')", name="ck_practice_questions_readiness_status"),
+        CheckConstraint("difficulty IN ('easy', 'medium', 'hard')", name="ck_practice_questions_difficulty"),
+        CheckConstraint("marks IS NULL OR (marks > 0 AND marks <= 500)", name="ck_practice_questions_marks"),
+        CheckConstraint("exam_year IS NULL OR (exam_year >= 1990 AND exam_year <= 2100)", name="ck_practice_questions_exam_year"),
+    )
+
+    id: str = DBField(
+        default_factory=lambda: f"pq_{uuid4().hex[:12]}",
+        primary_key=True,
+    )
+
+    syllabus_id: str = DBField(
+        index=True,
+        foreign_key="syllabi.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+
+    node_id: str = DBField(
+        index=True,
+        nullable=False,
+    )
+
+    question_text: str = DBField(
+        nullable=False,
+    )
+
+    answer_notes: Optional[str] = DBField(
+        default=None,
+        nullable=True,
+    )
+
+    exam_year: Optional[int] = DBField(
+        default=None,
+        nullable=True,
+    )
+
+    paper_label: Optional[str] = DBField(
+        default=None,
+        nullable=True,
+        max_length=80,
+    )
+
+    difficulty: str = DBField(
+        default="medium",
+        nullable=False,
+    )
+
+    marks: Optional[float] = DBField(
+        default=None,
+        nullable=True,
+    )
+
+    readiness_status: str = DBField(
+        default="unattempted",
+        nullable=False,
+        index=True,
+    )
+
+    created_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    updated_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
 
 class SyllabusRecord(Base):
     """Stores the canonical syllabus metadata and serialized hierarchy JSON."""
@@ -508,10 +584,6 @@ class SyllabusRecord(Base):
     calendar_feed_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     calendar_feed_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     calendar_feed_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    share_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
-    share_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    share_include_resources: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    share_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     share_token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     share_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     share_include_resources: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -585,6 +657,12 @@ class SyllabusRecord(Base):
 
     study_sessions = relationship(
         StudySessionEvent,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    practice_questions = relationship(
+        PracticeQuestion,
         cascade="all, delete-orphan",
         passive_deletes=True,
     )

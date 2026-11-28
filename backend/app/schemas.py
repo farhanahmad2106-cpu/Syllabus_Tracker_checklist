@@ -757,6 +757,7 @@ class BackupRestoreResult(BaseModel):
     restored_revision_schedules: int = 0
     restored_academic_plans: int = 0
     restored_flashcards: int = 0
+    restored_practice_questions: int = 0
     mode: str = "clone"
     source_schema_version: str = "2.2"
     warnings: List[str] = Field(default_factory=list)
@@ -779,6 +780,7 @@ class BackupEnvelope(BaseModel):
     revision_schedules: List[Dict[str, Any]] = Field(default_factory=list)
     academic_plans: List[Dict[str, Any]] = Field(default_factory=list)
     flashcards: List[Dict[str, Any]] = Field(default_factory=list)
+    practice_questions: List[Dict[str, Any]] = Field(default_factory=list)
     metadata: Optional[Dict[str, Any]] = None
 
 
@@ -1475,6 +1477,136 @@ class SharedSyllabusSnapshot(BaseModel):
     years: List[SharedAcademicYear] = Field(default_factory=list)
     analytics: SharedProgressAnalytics
     resources: Optional[List[SharedResourceItem]] = None
+
+
+# ===========================================================================
+# Phase 15 Cycle C: Practice Question Bank Schemas
+# ===========================================================================
+
+QuestionDifficulty = Literal["easy", "medium", "hard"]
+QuestionReadiness = Literal["unattempted", "needs_practice", "solved"]
+
+
+class PracticeQuestionCreate(BaseModel):
+    """Payload to create a new practice question attached to a module or subtopic."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    node_id: str = Field(..., min_length=1, description="Tier-4 Module or Tier-5 Subtopic ID")
+    question_text: str = Field(..., min_length=1, max_length=4000, description="Question text prompt")
+    answer_notes: Optional[str] = Field(default=None, max_length=8000, description="Model solution or explanation")
+    exam_year: Optional[int] = Field(default=None, ge=1990, le=2100, description="Examination year")
+    paper_label: Optional[str] = Field(default=None, max_length=80, description="Paper / session / shift code")
+    difficulty: QuestionDifficulty = Field(default="medium")
+    marks: Optional[float] = Field(default=None, gt=0, le=500, description="Weight / maximum marks")
+    readiness_status: QuestionReadiness = Field(default="unattempted")
+
+    @field_validator("node_id", "question_text")
+    @classmethod
+    def validate_non_blank(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Field cannot be empty or whitespace only")
+        return s
+
+    @field_validator("paper_label")
+    @classmethod
+    def clean_paper_label(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        return s if s else None
+
+
+class PracticeQuestionUpdate(BaseModel):
+    """Payload to partially update a practice question."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    question_text: Optional[str] = Field(default=None, min_length=1, max_length=4000)
+    answer_notes: Optional[str] = Field(default=None, max_length=8000)
+    exam_year: Optional[int] = Field(default=None, ge=1990, le=2100)
+    paper_label: Optional[str] = Field(default=None, max_length=80)
+    difficulty: Optional[QuestionDifficulty] = None
+    marks: Optional[float] = Field(default=None, gt=0, le=500)
+    readiness_status: Optional[QuestionReadiness] = None
+
+    @field_validator("question_text")
+    @classmethod
+    def validate_question_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            raise ValueError("question_text cannot be empty or whitespace only")
+        return s
+
+    @field_validator("paper_label")
+    @classmethod
+    def clean_paper_label(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        return s if s else None
+
+
+class PracticeQuestionResponse(BaseModel):
+    """Full practice question record representation."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    syllabus_id: str
+    node_id: str
+    question_text: str
+    answer_notes: Optional[str] = None
+    exam_year: Optional[int] = None
+    paper_label: Optional[str] = None
+    difficulty: str
+    marks: Optional[float] = None
+    readiness_status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class PracticeQuestionSummary(BaseModel):
+    """Aggregate readiness metrics across eligible practice questions."""
+    model_config = ConfigDict(strict=False)
+
+    total: int = 0
+    unattempted: int = 0
+    needs_practice: int = 0
+    solved: int = 0
+    readiness_percent: float = 0.0
+
+
+class PracticeQuestionListResponse(BaseModel):
+    """List of questions with summary and per-node count indices."""
+    model_config = ConfigDict(strict=False)
+
+    questions: List[PracticeQuestionResponse] = Field(default_factory=list)
+    summary: PracticeQuestionSummary
+    node_counts: Dict[str, int] = Field(default_factory=dict)
+
+
+class SubjectQuestionReadiness(BaseModel):
+    """Subject-level breakdown of question bank readiness."""
+    model_config = ConfigDict(strict=False)
+
+    subject_id: str
+    subject_name: str
+    is_enrolled: bool
+    total_questions: int = 0
+    solved_questions: int = 0
+    needs_practice_questions: int = 0
+    unattempted_questions: int = 0
+    readiness_percent: float = 0.0
+
+
+class ExamReadinessAnalyticsResponse(BaseModel):
+    """Syllabus-wide exam readiness analytics."""
+    model_config = ConfigDict(strict=False)
+
+    overall: PracticeQuestionSummary
+    by_subject: List[SubjectQuestionReadiness] = Field(default_factory=list)
+
 
 
 

@@ -763,6 +763,159 @@ npm --prefix frontend run build
 
 ---
 
+## 📝 Exam Past-Paper & Practice Question Bank Mapper (Phase 15 — Cycle C)
+
+The platform provides a practice question and previous-year question (PYQ) bank mapper integrated directly into the syllabus hierarchy and analytics engine. It allows students to map past-paper questions, mock exam problems, difficulty levels, exam years, marks, and solution notes directly to canonical curriculum modules and subtopics, and track their preparation readiness independently from leaf completion.
+
+### Key Capabilities & Invariants
+
+1. **Canonical Hierarchy & Attachment Enforcement**:
+   - Practice questions may **only** attach to **Tier-4 Modules** or **Tier-5 Subtopic Leaves**.
+   - Attachment attempts to Year (Tier 1), Semester (Tier 2), Subject (Tier 3), or non-existent nodes are strictly rejected with HTTP 422 Unprocessable Content.
+   - Preserves the canonical 5-tier curriculum tree without modifying node parent-child structures.
+
+2. **Leaf-Only Completion Isolation**:
+   - Practice question readiness states (`unattempted`, `needs_practice`, `solved`) are tracked in an isolated subsystem.
+   - Solving or resetting questions never changes syllabus leaf completion checkboxes or course progress percentages.
+   - Toggling syllabus leaf completion never alters practice question readiness statuses.
+
+3. **Elective Course Exclusion**:
+   - Practice questions attached to unselected or unenrolled elective courses (`is_enrolled == False`) remain safely preserved.
+   - Unenrolled elective questions are strictly excluded from active readiness calculations, subject-level breakdowns, and aggregate analytics rollups.
+
+4. **Schema 2.2+ Backup & Restore**:
+   - **Export**: Emits all practice questions mapped to valid syllabus nodes under `practice_questions` in the backup envelope.
+   - **Replace Mode**: Drops old questions and loads the backup questions cleanly.
+   - **Merge Mode**: Preserves existing destination questions; deduplicates incoming questions using deterministic fingerprinting (`dest_node_id + ":" + norm_text + ":" + norm_year + ":" + norm_paper`).
+   - **Clone Mode**: Generates new syllabus and question IDs (`pq_<uuid>`), remapping node associations to cloned curriculum nodes.
+   - **Backward Compatibility**: Restoring older backup envelopes (Schema 2.0/2.1/2.2) lacking the `practice_questions` array completes safely with 0 restored questions.
+
+### REST API Endpoints
+
+#### 1. List Practice Questions
+
+```http
+GET /api/syllabus/{syllabus_id}/questions?node_id={node_id}&difficulty={difficulty}&readiness_status={status}
+```
+
+Returns filtered questions, overall readiness summary, and per-node count indices:
+
+```json
+{
+  "questions": [
+    {
+      "id": "pq_3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "syllabus_id": "syl_1",
+      "node_id": "mod_1",
+      "question_text": "State and prove Master's Theorem for divide-and-conquer recurrences.",
+      "answer_notes": "T(n) = aT(n/b) + f(n); consider cases comparing f(n) with n^(log_b a).",
+      "exam_year": 2024,
+      "paper_label": "End-Term Paper A",
+      "difficulty": "medium",
+      "marks": 10.0,
+      "readiness_status": "solved",
+      "created_at": "2026-11-28T00:00:00Z",
+      "updated_at": "2026-11-28T00:00:00Z"
+    }
+  ],
+  "summary": {
+    "total": 1,
+    "unattempted": 0,
+    "needs_practice": 0,
+    "solved": 1,
+    "readiness_percent": 100.0
+  },
+  "node_counts": {
+    "mod_1": 1
+  }
+}
+```
+
+#### 2. Create Practice Question
+
+```http
+POST /api/syllabus/{syllabus_id}/questions
+Content-Type: application/json
+
+{
+  "node_id": "mod_1",
+  "question_text": "State and prove Master's Theorem for divide-and-conquer recurrences.",
+  "answer_notes": "Consider cases comparing f(n) with n^(log_b a).",
+  "exam_year": 2024,
+  "paper_label": "End-Term Paper A",
+  "difficulty": "medium",
+  "marks": 10.0,
+  "readiness_status": "unattempted"
+}
+```
+
+#### 3. Update Practice Question
+
+```http
+PATCH /api/syllabus/{syllabus_id}/questions/{question_id}
+Content-Type: application/json
+
+{
+  "readiness_status": "solved"
+}
+```
+
+#### 4. Delete Practice Question
+
+```http
+DELETE /api/syllabus/{syllabus_id}/questions/{question_id}
+```
+
+#### 5. Exam Readiness Analytics
+
+```http
+GET /api/syllabus/{syllabus_id}/questions/readiness
+```
+
+Returns aggregate readiness and enrolled subject-level breakdowns:
+
+```json
+{
+  "overall": {
+    "total": 45,
+    "unattempted": 10,
+    "needs_practice": 15,
+    "solved": 20,
+    "readiness_percent": 44.44
+  },
+  "by_subject": [
+    {
+      "subject_id": "subj_algorithms",
+      "subject_name": "Design & Analysis of Algorithms",
+      "is_enrolled": true,
+      "total_questions": 20,
+      "solved_questions": 15,
+      "needs_practice_questions": 3,
+      "unattempted_questions": 2,
+      "readiness_percent": 75.0
+    }
+  ]
+}
+```
+
+### Verification & Testing Instructions
+
+Run backend practice questions test suite:
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend/tests/test_practice_questions.py -v
+```
+
+Run frontend typecheck, tests, and production build:
+
+```powershell
+npm --prefix frontend run typecheck
+npm --prefix frontend test -- src/__tests__/PracticeQuestionsModal.test.tsx
+npm --prefix frontend run build
+```
+
+---
+
 ## 🌍 Web URL Syllabus Ingestion
 
 The application can ingest supported web-hosted university syllabi.

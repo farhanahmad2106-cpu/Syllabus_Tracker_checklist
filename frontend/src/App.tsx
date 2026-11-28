@@ -33,6 +33,7 @@ import { FileUpload } from './components/FileUpload';
 import { FlashcardDeckModal } from './components/FlashcardDeckModal';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
 import { PomodoroTimerBar } from './components/PomodoroTimerBar';
+import { PracticeQuestionsModal } from './components/PracticeQuestionsModal';
 import { ProgressBar } from './components/ProgressBar';
 import { StudyAssistantDrawer } from './components/StudyAssistantDrawer';
 import { SyllabusTree } from './components/SyllabusTree';
@@ -98,6 +99,8 @@ export const DashboardApp: React.FC = () => {
     openResourceModal,
     closeResourceModal,
     handleResourceCountChange,
+    questionCounts,
+    handleQuestionCountChange,
     reviewData,
     showElectiveModal,
     openElectiveModal,
@@ -141,6 +144,7 @@ export const DashboardApp: React.FC = () => {
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [assistantScope, setAssistantScope] = useState<{ leafId?: string | null; leafTitle?: string | null }>({});
   const [activeFlashcardLeaf, setActiveFlashcardLeaf] = useState<{ leafId: string; leafTitle: string } | null>(null);
+  const [activeQuestionNode, setActiveQuestionNode] = useState<{ id: string; tier: 'module' | 'subtopic'; title: string } | null>(null);
   const [incomingSharedFile, setIncomingSharedFile] = useState<File | null>(null);
   const [incomingSharedUrl, setIncomingSharedUrl] = useState<string | null>(null);
 
@@ -964,8 +968,10 @@ export const DashboardApp: React.FC = () => {
                   isMutating={isMutating}
                   noteLeafIds={noteLeafIds}
                   resourceCounts={resourceCounts}
+                  questionCounts={questionCounts}
                   onOpenNote={openNoteDrawer}
                   onOpenResource={openResourceModal}
+                  onOpenQuestions={(id, tier, title) => setActiveQuestionNode({ id, tier, title })}
                   targetNodeId={targetNavNodeId}
                   onTargetNodeNavigated={() => setTargetNavNodeId(null)}
                   academicPlansMap={academicPlansMap}
@@ -1190,6 +1196,19 @@ export const DashboardApp: React.FC = () => {
           leafId={activeFlashcardLeaf.leafId}
           leafTitle={activeFlashcardLeaf.leafTitle}
           onRatingSubmitted={refreshList}
+        />
+      )}
+
+      {/* Phase 15 Cycle C: Practice Questions Bank & PYQ Modal */}
+      {activeQuestionNode && activeSyllabus && (
+        <PracticeQuestionsModal
+          isOpen={Boolean(activeQuestionNode)}
+          onClose={() => setActiveQuestionNode(null)}
+          syllabusId={activeSyllabus.syllabus.id}
+          nodeId={activeQuestionNode.id}
+          nodeTitle={activeQuestionNode.title}
+          nodeTier={activeQuestionNode.tier}
+          onQuestionCountsChange={handleQuestionCountChange}
         />
       )}
     </div>

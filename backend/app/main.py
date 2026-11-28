@@ -25,6 +25,8 @@ from sqlalchemy.orm import Session
 from backend.app.config import settings
 from backend.app.database import (
     add_topic_resource,
+    create_practice_question,
+    delete_practice_question,
     delete_study_flashcard,
     delete_syllabus,
     delete_target_deadline,
@@ -37,6 +39,10 @@ from backend.app.database import (
     get_all_syllabus_resources,
     get_completed_leaf_ids,
     get_db,
+    get_exam_readiness_analytics,
+    get_practice_question,
+    get_practice_questions,
+    get_practice_questions_node_counts,
     get_study_flashcard,
     get_study_flashcards,
     get_syllabus_by_feed_token_hash,
@@ -58,10 +64,12 @@ from backend.app.database import (
     set_syllabus_share_token,
     update_bulk_completion,
     update_leaf_completion,
+    update_practice_question,
     update_syllabus_title,
     upsert_subject_academic_plan,
     upsert_target_deadline,
     upsert_topic_note,
+    validate_practice_question_node,
 )
 from backend.app.exceptions import (
     DocumentParserError,
@@ -101,6 +109,7 @@ from backend.app.schemas import (
     DueRevisionItem,
     DueRevisionsResponse,
     EmbeddedDocumentPreview,
+    ExamReadinessAnalyticsResponse,
     ExportOptions,
     FinalizeEnrollmentRequest,
     FlashcardGenerationResponse,
@@ -112,6 +121,11 @@ from backend.app.schemas import (
     NoteResponse,
     PacingMetrics,
     ParseReviewResponse,
+    PracticeQuestionCreate,
+    PracticeQuestionListResponse,
+    PracticeQuestionResponse,
+    PracticeQuestionSummary,
+    PracticeQuestionUpdate,
     ProgressSummary,
     ResourceResponse,
     ReviewRatingRequest,
@@ -148,6 +162,7 @@ from backend.app.schemas import (
     SyllabusResponse,
     SyllabusSummary,
 )
+from backend.app.models import PracticeQuestion
 from backend.app.parser import validate_file_metadata
 from backend.app.services.academic_planner import (
     compare_syllabi,
@@ -1439,6 +1454,7 @@ def export_syllabus_json(
     revisions = get_all_revision_schedules(session, syllabus_id)
     academic_plans = get_subject_academic_plans(session, syllabus_id)
     flashcards = get_study_flashcards(session, syllabus_id)
+    practice_questions = get_practice_questions(session, syllabus_id)
 
     options = ExportOptions(
         include_notes=include_notes,
@@ -1457,6 +1473,7 @@ def export_syllabus_json(
         revision_schedules=revisions,
         academic_plans=academic_plans,
         flashcards=flashcards,
+        practice_questions=practice_questions,
     )
 
     slug = re.sub(r"[^a-zA-Z0-9_\-]", "_", syllabus.title).strip("_") or "syllabus"
@@ -1495,6 +1512,7 @@ def export_syllabus_archive(
     revisions = get_all_revision_schedules(session, syllabus_id)
     academic_plans = get_subject_academic_plans(session, syllabus_id)
     flashcards = get_study_flashcards(session, syllabus_id)
+    practice_questions = get_practice_questions(session, syllabus_id)
 
     opts = payload if payload else ArchiveExportRequest()
     options = ExportOptions(
@@ -1514,6 +1532,7 @@ def export_syllabus_archive(
         revision_schedules=revisions,
         academic_plans=academic_plans,
         flashcards=flashcards,
+        practice_questions=practice_questions,
     )
 
     if payload and payload.passphrase and payload.passphrase.strip():
@@ -2499,6 +2518,204 @@ def create_study_session_endpoint(
         created_at=event.created_at.isoformat(),
         is_idempotent_duplicate=not is_created,
     )
+
+
+# ===========================================================================
+# Phase 15 Cycle C: Practice Question Bank Endpoints
+# ===========================================================================
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/questions",
+    response_model=PracticeQuestionListResponse,
+)
+def list_practice_questions_endpoint(
+    syllabus_id: str,
+    node_id: Optional[str] = Query(default=None),
+    session: Session = Depends(get_db),
+):
+    """List practice questions for a syllabus, optionally filtered by node_id."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    questions = get_practice_questions(session, syllabus_id, node_id=node_id)
+    node_counts = get_practice_questions_node_counts(session, syllabus_id)
+
+    total = len(questions)
+    solved = sum(1 for q in questions if q.readiness_status == "solved")
+    needs_practice = sum(1 for q in questions if q.readiness_status == "needs_practice")
+    unattempted = sum(1 for q in questions if q.readiness_status == "unattempted")
+    pct = round((solved / total) * 100.0, 1) if total > 0 else 0.0
+
+    return PracticeQuestionListResponse(
+        questions=[
+            PracticeQuestionResponse(
+                id=q.id,
+                syllabus_id=q.syllabus_id,
+                node_id=q.node_id,
+                question_text=q.question_text,
+                answer_notes=q.answer_notes,
+                exam_year=q.exam_year,
+                paper_label=q.paper_label,
+                difficulty=q.difficulty,
+                marks=q.marks,
+                readiness_status=q.readiness_status,
+                created_at=q.created_at,
+                updated_at=q.updated_at,
+            )
+            for q in questions
+        ],
+        summary=PracticeQuestionSummary(
+            total=total,
+            solved=solved,
+            needs_practice=needs_practice,
+            unattempted=unattempted,
+            readiness_percent=pct,
+        ),
+        node_counts=node_counts,
+    )
+
+
+@app.post(
+    "/api/syllabus/{syllabus_id}/questions",
+    response_model=PracticeQuestionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_practice_question_endpoint(
+    syllabus_id: str,
+    payload: PracticeQuestionCreate,
+    session: Session = Depends(get_db),
+):
+    """Map a new practice or past-paper question to a Tier-4 module or Tier-5 subtopic."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    # Validate that node belongs to syllabus as Tier-4 module or Tier-5 subtopic
+    validate_practice_question_node(session, syllabus_id, payload.node_id)
+
+    new_q = PracticeQuestion(
+        syllabus_id=syllabus_id,
+        node_id=payload.node_id,
+        question_text=payload.question_text,
+        answer_notes=payload.answer_notes,
+        exam_year=payload.exam_year,
+        paper_label=payload.paper_label,
+        difficulty=payload.difficulty,
+        marks=payload.marks,
+        readiness_status=payload.readiness_status,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+
+    try:
+        created = create_practice_question(session, new_q)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    return PracticeQuestionResponse(
+        id=created.id,
+        syllabus_id=created.syllabus_id,
+        node_id=created.node_id,
+        question_text=created.question_text,
+        answer_notes=created.answer_notes,
+        exam_year=created.exam_year,
+        paper_label=created.paper_label,
+        difficulty=created.difficulty,
+        marks=created.marks,
+        readiness_status=created.readiness_status,
+        created_at=created.created_at,
+        updated_at=created.updated_at,
+    )
+
+
+@app.patch(
+    "/api/syllabus/{syllabus_id}/questions/{question_id}",
+    response_model=PracticeQuestionResponse,
+)
+def update_practice_question_endpoint(
+    syllabus_id: str,
+    question_id: str,
+    payload: PracticeQuestionUpdate,
+    session: Session = Depends(get_db),
+):
+    """Partially update a practice question, its solution notes, or readiness status."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    question = get_practice_question(session, syllabus_id, question_id)
+    if not question:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Practice question '{question_id}' not found in syllabus '{syllabus_id}'",
+        )
+
+    update_data = payload.model_dump(exclude_unset=True)
+    try:
+        updated = update_practice_question(session, question, **update_data)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    return PracticeQuestionResponse(
+        id=updated.id,
+        syllabus_id=updated.syllabus_id,
+        node_id=updated.node_id,
+        question_text=updated.question_text,
+        answer_notes=updated.answer_notes,
+        exam_year=updated.exam_year,
+        paper_label=updated.paper_label,
+        difficulty=updated.difficulty,
+        marks=updated.marks,
+        readiness_status=updated.readiness_status,
+        created_at=updated.created_at,
+        updated_at=updated.updated_at,
+    )
+
+
+@app.delete(
+    "/api/syllabus/{syllabus_id}/questions/{question_id}",
+)
+def delete_practice_question_endpoint(
+    syllabus_id: str,
+    question_id: str,
+    session: Session = Depends(get_db),
+):
+    """Delete an individual practice question."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    success = delete_practice_question(session, syllabus_id, question_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Practice question '{question_id}' not found in syllabus '{syllabus_id}'",
+        )
+    session.commit()
+    return {"deleted": True, "question_id": question_id}
+
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/questions/readiness",
+    response_model=ExamReadinessAnalyticsResponse,
+)
+def get_exam_readiness_endpoint(
+    syllabus_id: str,
+    session: Session = Depends(get_db),
+):
+    """Get exam readiness analytics aggregated across enrolled subjects and broken down by subject."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    analytics = get_exam_readiness_analytics(session, syllabus_id)
+    return ExamReadinessAnalyticsResponse.model_validate(analytics)
+
 
 
 
