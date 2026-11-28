@@ -19,12 +19,13 @@ from typing import Any, Dict, List, Optional, Union
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.database import (
     add_topic_resource,
+    create_mock_exam_session,
     create_practice_question,
     delete_practice_question,
     delete_study_flashcard,
@@ -33,6 +34,7 @@ from backend.app.database import (
     delete_topic_note,
     delete_topic_resource,
     finalize_syllabus_enrollment,
+    finish_mock_exam_session,
     get_active_revision_schedules,
     get_all_revision_schedules,
     get_all_syllabus_notes,
@@ -40,6 +42,8 @@ from backend.app.database import (
     get_completed_leaf_ids,
     get_db,
     get_exam_readiness_analytics,
+    get_mock_exam_history,
+    get_mock_exam_session,
     get_practice_question,
     get_practice_questions,
     get_practice_questions_node_counts,
@@ -60,8 +64,10 @@ from backend.app.database import (
     record_study_session,
     revoke_syllabus_feed_token,
     revoke_syllabus_share_token,
+    save_mock_exam_answer,
     set_syllabus_feed_token,
     set_syllabus_share_token,
+    submit_mock_exam_attempt,
     update_bulk_completion,
     update_leaf_completion,
     update_practice_question,
@@ -110,6 +116,7 @@ from backend.app.schemas import (
     DueRevisionItem,
     DueRevisionsResponse,
     EmbeddedDocumentPreview,
+    ExamQuestionGradeItem,
     ExamReadinessAnalyticsResponse,
     ExportOptions,
     FinalizeEnrollmentRequest,
@@ -121,6 +128,16 @@ from backend.app.schemas import (
     IngestUrlRequest,
     JobProgressResponse,
     LeafToggleRequest,
+    MockExamAnswerSaveRequest,
+    MockExamAttemptResponse,
+    MockExamHistoryResponse,
+    MockExamQuestionResponse,
+    MockExamQuestionWithSolutionResponse,
+    MockExamSessionCreateRequest,
+    MockExamSessionResponse,
+    MockExamSolutionsResponse,
+    MockExamSubmitRequest,
+    MockExamSubmitResponse,
     NoteResponse,
     PacingMetrics,
     ParseReviewResponse,
@@ -2803,6 +2820,398 @@ def get_daily_study_agenda_endpoint(
         syllabus_id=syllabus_id,
         daily_target_minutes=daily_minutes,
     )
+
+
+# =========================================================================
+# Phase 17 — Interactive Quiz & Timed Mock Exam Endpoints
+# =========================================================================
+
+
+@app.post(
+    "/api/syllabus/{syllabus_id}/exams/start",
+    response_model=MockExamSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def start_mock_exam_endpoint(
+    syllabus_id: str,
+    payload: MockExamSessionCreateRequest,
+    session: Session = Depends(get_db),
+):
+    """
+    Launch an authoritative timed mock exam session for an enrolled Tier-4 Module or Tier-5 Subtopic.
+    Questions returned strictly omit solution notes and source citations during active exam delivery.
+    """
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    try:
+        exam_session, questions = create_mock_exam_session(
+            session=session,
+            syllabus_id=syllabus_id,
+            node_id=payload.node_id,
+            question_filter=payload.question_filter,
+            question_count=payload.question_count,
+            time_limit_minutes=payload.time_limit_minutes,
+        )
+        session.commit()
+    except ValueError as e:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
+    except InvalidNodeError:
+        session.rollback()
+        raise
+
+    q_ids = json.loads(exam_session.question_ids_json)
+    return MockExamSessionResponse(
+        session_id=exam_session.id,
+        syllabus_id=syllabus_id,
+        node_id=exam_session.node_id,
+        node_title=exam_session.node_title,
+        question_ids=q_ids,
+        questions=[
+            MockExamQuestionResponse(
+                id=q.id,
+                syllabus_id=q.syllabus_id,
+                node_id=q.node_id,
+                question_text=q.question_text,
+                exam_year=q.exam_year,
+                paper_label=q.paper_label,
+                difficulty=q.difficulty,
+                marks=q.marks,
+                readiness_status=q.readiness_status,
+                created_by=q.created_by,
+                created_at=q.created_at,
+            )
+            for q in questions
+        ],
+        total_questions=len(questions),
+        time_limit_minutes=exam_session.time_limit_minutes,
+        started_at=exam_session.started_at,
+        expires_at=exam_session.expires_at,
+        status=exam_session.status,
+        saved_answers=json.loads(exam_session.saved_answers_json or "{}"),
+    )
+
+
+@app.put(
+    "/api/syllabus/{syllabus_id}/exams/{session_id}/answers",
+    status_code=status.HTTP_200_OK,
+)
+def save_mock_exam_answer_endpoint(
+    syllabus_id: str,
+    session_id: str,
+    payload: MockExamAnswerSaveRequest,
+    session: Session = Depends(get_db),
+):
+    """Save an answer draft for a question during an active timed exam session."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    try:
+        updated_session = save_mock_exam_answer(
+            session=session,
+            syllabus_id=syllabus_id,
+            session_id=session_id,
+            question_id=payload.question_id,
+            user_answer=payload.user_answer,
+        )
+        session.commit()
+    except ValueError as e:
+        session.rollback()
+        err = str(e)
+        if "not found" in err:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err)
+        if "expired" in err or "not active" in err:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err)
+
+    return {
+        "status": "saved",
+        "session_id": session_id,
+        "question_id": payload.question_id,
+        "updated_at": updated_session.updated_at.isoformat(),
+    }
+
+
+@app.post(
+    "/api/syllabus/{syllabus_id}/exams/{session_id}/finish",
+    response_model=MockExamSolutionsResponse,
+    status_code=status.HTTP_200_OK,
+)
+def finish_mock_exam_session_endpoint(
+    syllabus_id: str,
+    session_id: str,
+    session: Session = Depends(get_db),
+):
+    """
+    Transition an active exam session to the guided self-grading stage,
+    revealing official solution notes and source citations.
+    """
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    try:
+        exam_session, questions = finish_mock_exam_session(
+            session=session,
+            syllabus_id=syllabus_id,
+            session_id=session_id,
+        )
+        session.commit()
+    except ValueError as e:
+        session.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+    return MockExamSolutionsResponse(
+        session_id=exam_session.id,
+        syllabus_id=syllabus_id,
+        node_id=exam_session.node_id,
+        node_title=exam_session.node_title,
+        status=exam_session.status,
+        questions=[
+            MockExamQuestionWithSolutionResponse(
+                id=q.id,
+                syllabus_id=q.syllabus_id,
+                node_id=q.node_id,
+                question_text=q.question_text,
+                answer_notes=q.answer_notes,
+                source_quote=q.source_quote,
+                exam_year=q.exam_year,
+                paper_label=q.paper_label,
+                difficulty=q.difficulty,
+                marks=q.marks,
+                readiness_status=q.readiness_status,
+                created_by=q.created_by,
+                created_at=q.created_at,
+            )
+            for q in questions
+        ],
+        saved_answers=json.loads(exam_session.saved_answers_json or "{}"),
+    )
+
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/exams/{session_id}/solutions",
+    response_model=MockExamSolutionsResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_mock_exam_solutions_endpoint(
+    syllabus_id: str,
+    session_id: str,
+    session: Session = Depends(get_db),
+):
+    """Retrieve solution notes and source grounding for self-grading."""
+    return finish_mock_exam_session_endpoint(
+        syllabus_id=syllabus_id,
+        session_id=session_id,
+        session=session,
+    )
+
+
+
+
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/exams/history",
+    response_model=MockExamHistoryResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_mock_exam_history_endpoint(
+    syllabus_id: str,
+    node_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    session: Session = Depends(get_db),
+):
+    """Retrieve immutable mock exam history for a syllabus or specific node."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    attempts = get_mock_exam_history(
+        session=session,
+        syllabus_id=syllabus_id,
+        node_id=node_id,
+        limit=limit,
+    )
+
+    return MockExamHistoryResponse(
+        syllabus_id=syllabus_id,
+        total_attempts=len(attempts),
+        attempts=[
+            MockExamAttemptResponse(
+                id=a.id,
+                syllabus_id=a.syllabus_id,
+                node_id=a.node_id,
+                node_title=a.node_title,
+                total_questions=a.total_questions,
+                correct_count=a.correct_count,
+                partial_count=a.partial_count,
+                incorrect_count=a.incorrect_count,
+                score_percent=a.score_percent,
+                total_marks=a.total_marks,
+                earned_marks=a.earned_marks,
+                duration_seconds=a.duration_seconds,
+                time_limit_minutes=a.time_limit_minutes,
+                client_attempt_id=a.client_attempt_id,
+                completed_at=a.completed_at,
+            )
+            for a in attempts
+        ],
+    )
+
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/exams/{session_id}",
+    response_model=MockExamSessionResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_mock_exam_session_endpoint(
+    syllabus_id: str,
+    session_id: str,
+    session: Session = Depends(get_db),
+):
+    """Retrieve or recover an existing mock exam session."""
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    exam_session = get_mock_exam_session(session, syllabus_id, session_id)
+    if not exam_session:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Mock exam session '{session_id}' not found.",
+        )
+
+    now = datetime.now(timezone.utc)
+    exp = exam_session.expires_at.replace(tzinfo=timezone.utc) if exam_session.expires_at.tzinfo is None else exam_session.expires_at
+    if exam_session.status == "active" and now > exp:
+        exam_session.status = "expired"
+        exam_session.updated_at = now
+        session.commit()
+
+    q_ids = json.loads(exam_session.question_ids_json)
+    from backend.app.models import PracticeQuestion
+    stmt = select(PracticeQuestion).where(
+        PracticeQuestion.syllabus_id == syllabus_id,
+        PracticeQuestion.id.in_(q_ids),
+    )
+    questions_by_id = {q.id: q for q in session.scalars(stmt).all()}
+    ordered_questions = [questions_by_id[qid] for qid in q_ids if qid in questions_by_id]
+
+    return MockExamSessionResponse(
+        session_id=exam_session.id,
+        syllabus_id=syllabus_id,
+        node_id=exam_session.node_id,
+        node_title=exam_session.node_title,
+        question_ids=q_ids,
+        questions=[
+            MockExamQuestionResponse(
+                id=q.id,
+                syllabus_id=q.syllabus_id,
+                node_id=q.node_id,
+                question_text=q.question_text,
+                exam_year=q.exam_year,
+                paper_label=q.paper_label,
+                difficulty=q.difficulty,
+                marks=q.marks,
+                readiness_status=q.readiness_status,
+                created_by=q.created_by,
+                created_at=q.created_at,
+            )
+            for q in ordered_questions
+        ],
+        total_questions=len(ordered_questions),
+        time_limit_minutes=exam_session.time_limit_minutes,
+        started_at=exam_session.started_at,
+        expires_at=exam_session.expires_at,
+        status=exam_session.status,
+        saved_answers=json.loads(exam_session.saved_answers_json or "{}"),
+    )
+
+
+@app.post(
+    "/api/syllabus/{syllabus_id}/exams/submit",
+    response_model=MockExamSubmitResponse,
+)
+def submit_mock_exam_endpoint(
+    syllabus_id: str,
+    payload: MockExamSubmitRequest,
+    response: Response,
+    session: Session = Depends(get_db),
+):
+    """
+    Transactionally submit and grade a completed mock exam attempt.
+    Updates question readiness and returns updated readiness metrics.
+    Supports idempotent replay via client_attempt_id.
+    """
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    try:
+        attempt, readiness_summary, session_status, is_duplicate = submit_mock_exam_attempt(
+            session=session,
+            syllabus_id=syllabus_id,
+            session_id=payload.session_id,
+            results=[r.model_dump() for r in payload.results],
+            time_limit_minutes=payload.time_limit_minutes,
+            duration_seconds=payload.duration_seconds,
+            client_attempt_id=payload.client_attempt_id,
+        )
+        session.commit()
+    except ValueError as e:
+        session.rollback()
+        err = str(e)
+        if "Conflicting client_attempt_id" in err:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=err)
+        if "not found" in err:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err)
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=err)
+    except InvalidNodeError:
+        session.rollback()
+        raise
+
+    if is_duplicate:
+        response.status_code = status.HTTP_200_OK
+    else:
+        response.status_code = status.HTTP_201_CREATED
+
+    return MockExamSubmitResponse(
+        attempt=MockExamAttemptResponse(
+            id=attempt.id,
+            syllabus_id=attempt.syllabus_id,
+            node_id=attempt.node_id,
+            node_title=attempt.node_title,
+            total_questions=attempt.total_questions,
+            correct_count=attempt.correct_count,
+            partial_count=attempt.partial_count,
+            incorrect_count=attempt.incorrect_count,
+            score_percent=attempt.score_percent,
+            total_marks=attempt.total_marks,
+            earned_marks=attempt.earned_marks,
+            duration_seconds=attempt.duration_seconds,
+            time_limit_minutes=attempt.time_limit_minutes,
+            client_attempt_id=attempt.client_attempt_id,
+            completed_at=attempt.completed_at,
+            is_idempotent_duplicate=is_duplicate,
+        ),
+        updated_readiness_summary=PracticeQuestionSummary(
+            total=readiness_summary["total"],
+            unattempted=readiness_summary["unattempted"],
+            needs_practice=readiness_summary["needs_practice"],
+            solved=readiness_summary["solved"],
+            readiness_percent=readiness_summary["readiness_percent"],
+        ),
+        session_status=session_status,
+    )
+
+
+
 
 
 

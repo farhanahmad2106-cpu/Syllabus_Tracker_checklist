@@ -5,6 +5,7 @@ import os
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Generator, List, Optional, Set, Tuple
+from uuid import uuid4
 
 from sqlalchemy import create_engine, event, select, delete, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -22,6 +23,8 @@ from backend.app.models import (
     Base,
     CompletionEvent,
     LeafCompletionRecord,
+    MockExamAttempt,
+    MockExamSession,
     PracticeQuestion,
     RevisionEvent,
     RevisionSchedule,
@@ -223,6 +226,32 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
                         conn.execute(text("ALTER TABLE practice_questions ADD COLUMN source_quote TEXT"))
                     if "created_by" not in pq_cols:
                         conn.execute(text("ALTER TABLE practice_questions ADD COLUMN created_by TEXT DEFAULT 'manual'"))
+                    conn.commit()
+                except Exception:
+                    pass
+
+            # Phase 17 Cycle A: Mock Exam Sessions and Attempts Tables
+            mes_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='mock_exam_sessions'"))
+            if not mes_check.fetchone():
+                MockExamSession.__table__.create(bind=conn, checkfirst=True)
+                conn.commit()
+            else:
+                try:
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_mock_exam_sessions_syllabus_node ON mock_exam_sessions (syllabus_id, node_id)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_mock_exam_sessions_syllabus_status ON mock_exam_sessions (syllabus_id, status)"))
+                    conn.commit()
+                except Exception:
+                    pass
+
+            mea_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='mock_exam_attempts'"))
+            if not mea_check.fetchone():
+                MockExamAttempt.__table__.create(bind=conn, checkfirst=True)
+                conn.commit()
+            else:
+                try:
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_mock_exam_attempts_syllabus_node ON mock_exam_attempts (syllabus_id, node_id)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_mock_exam_attempts_syllabus_completed ON mock_exam_attempts (syllabus_id, completed_at)"))
+                    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_mock_exam_attempts_syllabus_client_attempt_id ON mock_exam_attempts (syllabus_id, client_attempt_id) WHERE client_attempt_id IS NOT NULL"))
                     conn.commit()
                 except Exception:
                     pass
@@ -1848,6 +1877,406 @@ def get_exam_readiness_analytics(
             s for s in subjects_info.values() if s["is_enrolled"]
         ],
     }
+
+
+# =========================================================================
+# Phase 17 — Cycle A: Mock Exam Database Operations
+# =========================================================================
+
+
+def compute_mock_exam_payload_hash(
+    session_id: str,
+    results: List[Dict[str, Any]],
+    time_limit_minutes: int,
+    duration_seconds: int,
+) -> str:
+    """Compute deterministic SHA-256 fingerprint of canonical exam submission."""
+    import hashlib
+    normalized_results = sorted(
+        [
+            {
+                "question_id": r["question_id"],
+                "grade": r["grade"],
+                "user_answer": (r.get("user_answer") or "").strip(),
+            }
+            for r in results
+        ],
+        key=lambda x: x["question_id"],
+    )
+    payload_str = json.dumps(
+        {
+            "session_id": session_id,
+            "time_limit_minutes": time_limit_minutes,
+            "duration_seconds": duration_seconds,
+            "results": normalized_results,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
+
+
+def get_eligible_exam_questions(
+    session: Session,
+    syllabus_id: str,
+    node_id: str,
+    question_filter: str = "all",
+    question_count: Optional[int] = None,
+) -> Tuple[List[PracticeQuestion], str, str]:
+    """
+    Validate node and fetch eligible questions for an exam.
+    Returns (questions, node_title, node_tier).
+    """
+    node_tier, node_title, subject_id, is_enrolled = validate_practice_question_node(
+        session, syllabus_id, node_id
+    )
+    if not is_enrolled:
+        raise InvalidNodeError(
+            node_id,
+            f"Node '{node_id}' belongs to an unenrolled elective course.",
+        )
+
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    raw_data = json.loads(str(rec.hierarchy_json))
+    syllabus = HierarchicalSyllabus.model_validate(raw_data)
+
+    eligible_nodes = [node_id]
+    if node_tier == "module":
+        for yr in syllabus.years:
+            for sem in yr.semesters:
+                for subj in sem.subjects:
+                    for mod in subj.modules:
+                        if mod.id == node_id:
+                            eligible_nodes.extend([top.id for top in mod.topics])
+                            break
+
+    stmt = select(PracticeQuestion).where(
+        PracticeQuestion.syllabus_id == syllabus_id,
+        PracticeQuestion.node_id.in_(eligible_nodes),
+    )
+
+    if question_filter == "unattempted_and_needs_practice":
+        stmt = stmt.where(
+            PracticeQuestion.readiness_status.in_(["unattempted", "needs_practice"])
+        )
+
+    # Deterministic ordering
+    stmt = stmt.order_by(PracticeQuestion.created_at.asc(), PracticeQuestion.id.asc())
+
+    if question_count is not None and question_count > 0:
+        stmt = stmt.limit(question_count)
+
+    questions = list(session.scalars(stmt).all())
+    return questions, node_title, node_tier
+
+
+def create_mock_exam_session(
+    session: Session,
+    syllabus_id: str,
+    node_id: str,
+    question_filter: str = "all",
+    question_count: Optional[int] = None,
+    time_limit_minutes: int = 15,
+) -> Tuple[MockExamSession, List[PracticeQuestion]]:
+    """Persist an authoritative exam session with stable question ordering and expiration timestamp."""
+    questions, node_title, _ = get_eligible_exam_questions(
+        session, syllabus_id, node_id, question_filter, question_count
+    )
+    if not questions:
+        raise ValueError("Question bank is empty for the requested scope and filter.")
+
+    q_ids = [q.id for q in questions]
+    started_at = datetime.now(timezone.utc)
+    expires_at = started_at + timedelta(minutes=time_limit_minutes)
+
+    exam_session = MockExamSession(
+        id=f"mes_{uuid4().hex[:12]}",
+        syllabus_id=syllabus_id,
+        node_id=node_id,
+        node_title=node_title,
+        question_ids_json=json.dumps(q_ids),
+        question_order_json=json.dumps(q_ids),
+        saved_answers_json=json.dumps({}),
+        time_limit_minutes=time_limit_minutes,
+        started_at=started_at,
+        expires_at=expires_at,
+        status="active",
+        created_at=started_at,
+        updated_at=started_at,
+    )
+    session.add(exam_session)
+    session.flush()
+    return exam_session, questions
+
+
+def get_mock_exam_session(
+    session: Session,
+    syllabus_id: str,
+    session_id: str,
+) -> Optional[MockExamSession]:
+    """Retrieve an exam session by syllabus and session ID."""
+    stmt = select(MockExamSession).where(
+        MockExamSession.syllabus_id == syllabus_id,
+        MockExamSession.id == session_id,
+    )
+    return session.scalars(stmt).first()
+
+
+def save_mock_exam_answer(
+    session: Session,
+    syllabus_id: str,
+    session_id: str,
+    question_id: str,
+    user_answer: str,
+) -> MockExamSession:
+    """Save user answer draft for a question in an active exam session."""
+    exam_session = get_mock_exam_session(session, syllabus_id, session_id)
+    if not exam_session:
+        raise ValueError(f"Mock exam session '{session_id}' not found.")
+
+    now = datetime.now(timezone.utc)
+    exp = exam_session.expires_at
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+
+    if exam_session.status != "active" or now > exp:
+        if exam_session.status == "active":
+            exam_session.status = "expired"
+            session.flush()
+        raise ValueError("Exam session has expired or is not active; answer modifications are closed.")
+
+    q_ids = json.loads(exam_session.question_ids_json)
+    if question_id not in q_ids:
+        raise ValueError(f"Question '{question_id}' does not belong to session '{session_id}'.")
+
+    answers = json.loads(exam_session.saved_answers_json or "{}")
+    answers[question_id] = user_answer
+    exam_session.saved_answers_json = json.dumps(answers)
+    exam_session.updated_at = now
+    session.flush()
+    return exam_session
+
+
+def finish_mock_exam_session(
+    session: Session,
+    syllabus_id: str,
+    session_id: str,
+) -> Tuple[MockExamSession, List[PracticeQuestion]]:
+    """Transition active exam session to grading or expired, returning questions with solution notes."""
+    exam_session = get_mock_exam_session(session, syllabus_id, session_id)
+    if not exam_session:
+        raise ValueError(f"Mock exam session '{session_id}' not found.")
+
+    now = datetime.now(timezone.utc)
+    exp = exam_session.expires_at
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+
+    if exam_session.status == "active":
+        if now > exp:
+            exam_session.status = "expired"
+        else:
+            exam_session.status = "grading"
+        exam_session.updated_at = now
+        session.flush()
+
+    q_ids = json.loads(exam_session.question_ids_json)
+    stmt = select(PracticeQuestion).where(
+        PracticeQuestion.syllabus_id == syllabus_id,
+        PracticeQuestion.id.in_(q_ids),
+    )
+    questions_by_id = {q.id: q for q in session.scalars(stmt).all()}
+    ordered_questions = [questions_by_id[qid] for qid in q_ids if qid in questions_by_id]
+    return exam_session, ordered_questions
+
+
+def submit_mock_exam_attempt(
+    session: Session,
+    syllabus_id: str,
+    session_id: str,
+    results: List[Dict[str, Any]],
+    time_limit_minutes: int,
+    duration_seconds: int,
+    client_attempt_id: Optional[str] = None,
+) -> Tuple[MockExamAttempt, Dict[str, Any], str, bool]:
+    """
+    Transactionally submit and grade a mock exam attempt.
+    Returns (attempt, readiness_summary, session_status, is_idempotent_duplicate).
+    """
+    from backend.app.exceptions import SyllabusNotFoundError, InvalidNodeError
+
+    # 1. Validate syllabus
+    rec = get_syllabus_record(session, syllabus_id)
+    if not rec:
+        raise SyllabusNotFoundError(syllabus_id)
+
+    # 2. Validate session
+    exam_session = get_mock_exam_session(session, syllabus_id, session_id)
+    if not exam_session:
+        raise ValueError(f"Mock exam session '{session_id}' not found.")
+
+    # 3. Validate node and enrollment
+    node_tier, node_title, subject_id, is_enrolled = validate_practice_question_node(
+        session, syllabus_id, exam_session.node_id
+    )
+    if not is_enrolled:
+        raise InvalidNodeError(
+            exam_session.node_id,
+            f"Node '{exam_session.node_id}' belongs to an unenrolled elective course.",
+        )
+
+    # 4. Clean client_attempt_id
+    if client_attempt_id is not None:
+        client_attempt_id = client_attempt_id.strip()
+        if not client_attempt_id:
+            client_attempt_id = None
+        elif len(client_attempt_id) > 64:
+            raise ValueError("client_attempt_id cannot exceed 64 characters")
+
+    # 5. Validate questions and results
+    session_q_ids = set(json.loads(exam_session.question_ids_json))
+    if not results:
+        raise ValueError("Exam submission results cannot be empty.")
+
+    submitted_q_ids = [r["question_id"] for r in results]
+    if len(submitted_q_ids) != len(set(submitted_q_ids)):
+        raise ValueError("Duplicate question IDs submitted in exam results.")
+
+    for r in results:
+        if r["question_id"] not in session_q_ids:
+            raise ValueError(f"Question '{r['question_id']}' is not part of exam session '{session_id}'.")
+        if r["grade"] not in ("correct", "partial", "incorrect"):
+            raise ValueError(f"Invalid grade '{r['grade']}' for question '{r['question_id']}'.")
+
+    # Compute payload hash
+    payload_hash = compute_mock_exam_payload_hash(
+        session_id=session_id,
+        results=results,
+        time_limit_minutes=time_limit_minutes,
+        duration_seconds=duration_seconds,
+    )
+
+    # 6. Check Idempotency
+    if client_attempt_id:
+        existing = session.scalars(
+            select(MockExamAttempt).where(
+                MockExamAttempt.syllabus_id == syllabus_id,
+                MockExamAttempt.client_attempt_id == client_attempt_id,
+            )
+        ).first()
+
+        if existing:
+            if existing.payload_hash != payload_hash:
+                raise ValueError("Conflicting client_attempt_id with different payload")
+            summary = get_exam_readiness_analytics(session, syllabus_id)["overall"]
+            return existing, summary, exam_session.status, True
+
+    # 7. Calculate score and marks
+    correct_count = sum(1 for r in results if r["grade"] == "correct")
+    partial_count = sum(1 for r in results if r["grade"] == "partial")
+    incorrect_count = sum(1 for r in results if r["grade"] == "incorrect")
+    total_questions = len(results)
+
+    score_percent = round(((correct_count + 0.5 * partial_count) / total_questions) * 100.0, 2)
+
+    # Calculate marks if questions support them
+    stmt_q = select(PracticeQuestion).where(
+        PracticeQuestion.syllabus_id == syllabus_id,
+        PracticeQuestion.id.in_(submitted_q_ids),
+    )
+    db_questions = {q.id: q for q in session.scalars(stmt_q).all()}
+
+    has_marks = all(q.marks is not None and q.marks > 0 for q in db_questions.values()) and len(db_questions) == total_questions
+    if has_marks:
+        total_marks = sum(db_questions[r["question_id"]].marks for r in results)
+        earned_marks = 0.0
+        for r in results:
+            qm = db_questions[r["question_id"]].marks
+            if r["grade"] == "correct":
+                earned_marks += qm
+            elif r["grade"] == "partial":
+                earned_marks += qm * 0.5
+        total_marks = round(total_marks, 2)
+        earned_marks = round(earned_marks, 2)
+    else:
+        total_marks = None
+        earned_marks = None
+
+    # 8. Create Attempt
+    completed_at = datetime.now(timezone.utc)
+    attempt = MockExamAttempt(
+        id=f"exam_{uuid4().hex[:12]}",
+        syllabus_id=syllabus_id,
+        node_id=exam_session.node_id,
+        node_title=exam_session.node_title,
+        total_questions=total_questions,
+        correct_count=correct_count,
+        partial_count=partial_count,
+        incorrect_count=incorrect_count,
+        score_percent=score_percent,
+        total_marks=total_marks,
+        earned_marks=earned_marks,
+        duration_seconds=max(0, duration_seconds),
+        time_limit_minutes=time_limit_minutes,
+        client_attempt_id=client_attempt_id,
+        payload_hash=payload_hash,
+        completed_at=completed_at,
+    )
+    session.add(attempt)
+
+    # 9. Update readiness statuses
+    for r in results:
+        q = db_questions.get(r["question_id"])
+        if q:
+            if r["grade"] == "correct":
+                q.readiness_status = "solved"
+            else:
+                q.readiness_status = "needs_practice"
+            q.updated_at = completed_at
+
+    # 10. Update session status
+    exam_session.status = "submitted"
+    exam_session.client_attempt_id = client_attempt_id
+    exam_session.updated_at = completed_at
+
+    try:
+        session.flush()
+    except Exception as e:
+        session.rollback()
+        if client_attempt_id:
+            existing = session.scalars(
+                select(MockExamAttempt).where(
+                    MockExamAttempt.syllabus_id == syllabus_id,
+                    MockExamAttempt.client_attempt_id == client_attempt_id,
+                )
+            ).first()
+            if existing:
+                if existing.payload_hash != payload_hash:
+                    raise ValueError("Conflicting client_attempt_id with different payload")
+                summary = get_exam_readiness_analytics(session, syllabus_id)["overall"]
+                return existing, summary, exam_session.status, True
+        raise e
+
+    # 11. Calculate updated readiness summary
+    readiness_summary = get_exam_readiness_analytics(session, syllabus_id)["overall"]
+
+    return attempt, readiness_summary, exam_session.status, False
+
+
+def get_mock_exam_history(
+    session: Session,
+    syllabus_id: str,
+    node_id: Optional[str] = None,
+    limit: int = 20,
+) -> List[MockExamAttempt]:
+    """Retrieve recent mock exam attempts for a syllabus, newest first."""
+    stmt = select(MockExamAttempt).where(MockExamAttempt.syllabus_id == syllabus_id)
+    if node_id:
+        stmt = stmt.where(MockExamAttempt.node_id == node_id)
+    stmt = stmt.order_by(MockExamAttempt.completed_at.desc()).limit(min(max(1, limit), 100))
+    return list(session.scalars(stmt).all())
 
 
 

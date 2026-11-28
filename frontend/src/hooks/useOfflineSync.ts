@@ -14,6 +14,7 @@ import {
   renameSyllabus,
   saveTopicNote,
   setNodeDeadline,
+  submitMockExam,
   submitRevisionReview,
   toggleBranch,
   toggleLeaf,
@@ -207,6 +208,13 @@ export function useOfflineSync(options?: UseOfflineSyncOptions) {
                   mode: mutation.payload.mode,
                   client_session_id: mutation.payload.client_session_id,
                 }
+              );
+              break;
+
+            case 'SUBMIT_MOCK_EXAM':
+              await submitMockExam(
+                mutation.syllabusId,
+                mutation.payload
               );
               break;
 

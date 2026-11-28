@@ -20,6 +20,10 @@ import type {
   GroundedStudyAnswer,
   HealthResponse,
   IngestUrlPayload,
+  MockExamHistoryResponse,
+  MockExamSession,
+  MockExamSubmitRequest,
+  MockExamSubmitResponse,
   PacingMetrics,
   ParseReviewResponse,
   PracticeQuestion,
@@ -1223,6 +1227,115 @@ export async function fetchDailyStudyAgenda(
     }
   );
   return handleResponse<DailyStudyAgendaResponse>(res);
+}
+
+// ===========================================================================
+// Phase 17: Interactive Quiz & Timed Mock Exam Endpoints
+// ===========================================================================
+
+export async function startMockExamSession(
+  syllabusId: string,
+  payload: {
+    node_id: string;
+    question_filter?: 'all' | 'unattempted_and_needs_practice';
+    question_count?: number | null;
+    time_limit_minutes: number;
+  },
+  signal?: AbortSignal
+): Promise<MockExamSession> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/exams/start`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }
+  );
+  return handleResponse<MockExamSession>(res);
+}
+
+export async function saveMockExamAnswer(
+  syllabusId: string,
+  sessionId: string,
+  questionId: string,
+  userAnswer: string,
+  signal?: AbortSignal
+): Promise<{ status: string; session_id: string; question_id: string }> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/exams/${encodeURIComponent(sessionId)}/answers`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question_id: questionId, user_answer: userAnswer }),
+      signal,
+    }
+  );
+  return handleResponse<{ status: string; session_id: string; question_id: string }>(res);
+}
+
+export async function finishMockExamSession(
+  syllabusId: string,
+  sessionId: string,
+  signal?: AbortSignal
+): Promise<MockExamSession> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/exams/${encodeURIComponent(sessionId)}/finish`,
+    {
+      method: 'POST',
+      signal,
+    }
+  );
+  return handleResponse<MockExamSession>(res);
+}
+
+export async function fetchMockExamSession(
+  syllabusId: string,
+  sessionId: string,
+  signal?: AbortSignal
+): Promise<MockExamSession> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/exams/${encodeURIComponent(sessionId)}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<MockExamSession>(res);
+}
+
+export async function submitMockExam(
+  syllabusId: string,
+  payload: MockExamSubmitRequest,
+  signal?: AbortSignal
+): Promise<MockExamSubmitResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/exams/submit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }
+  );
+  return handleResponse<MockExamSubmitResponse>(res);
+}
+
+export async function fetchMockExamHistory(
+  syllabusId: string,
+  nodeId?: string,
+  limit: number = 20,
+  signal?: AbortSignal
+): Promise<MockExamHistoryResponse> {
+  let url = `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/exams/history?limit=${limit}`;
+  if (nodeId) {
+    url += `&node_id=${encodeURIComponent(nodeId)}`;
+  }
+  const res = await fetch(url, {
+    method: 'GET',
+    signal,
+  });
+  return handleResponse<MockExamHistoryResponse>(res);
 }
 
 

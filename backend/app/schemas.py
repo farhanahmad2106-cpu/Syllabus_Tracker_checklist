@@ -1668,6 +1668,155 @@ class DailyStudyAgendaResponse(BaseModel):
     items: List[AgendaTaskItem] = Field(default_factory=list)
 
 
+# =========================================================================
+# Phase 17 — Interactive Quiz & Timed Mock Exam Schemas
+# =========================================================================
+
+class MockExamSessionCreateRequest(BaseModel):
+    """Payload to start a timed mock exam session."""
+    model_config = ConfigDict(strict=False)
+
+    node_id: str = Field(..., min_length=1)
+    question_filter: Literal["all", "unattempted_and_needs_practice"] = "all"
+    question_count: Optional[int] = Field(default=None, ge=1)
+    time_limit_minutes: int = Field(default=15, ge=1, le=240)
+
+
+class MockExamQuestionResponse(BaseModel):
+    """Question presentation schema for active exams, strictly excluding solution notes."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    syllabus_id: str
+    node_id: str
+    question_text: str
+    exam_year: Optional[int] = None
+    paper_label: Optional[str] = None
+    difficulty: str
+    marks: Optional[float] = None
+    readiness_status: str
+    created_by: Optional[str] = None
+    created_at: datetime
+
+
+class MockExamQuestionWithSolutionResponse(BaseModel):
+    """Question schema for guided self-grading, including official solution notes and source grounding."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    syllabus_id: str
+    node_id: str
+    question_text: str
+    answer_notes: Optional[str] = None
+    source_quote: Optional[str] = None
+    exam_year: Optional[int] = None
+    paper_label: Optional[str] = None
+    difficulty: str
+    marks: Optional[float] = None
+    readiness_status: str
+    created_by: Optional[str] = None
+    created_at: datetime
+
+
+class MockExamSessionResponse(BaseModel):
+    """Response containing authoritative active exam session metadata and questions."""
+    model_config = ConfigDict(strict=False)
+
+    session_id: str
+    syllabus_id: str
+    node_id: str
+    node_title: str
+    question_ids: List[str]
+    questions: List[MockExamQuestionResponse]
+    total_questions: int
+    time_limit_minutes: int
+    started_at: datetime
+    expires_at: datetime
+    status: str
+    saved_answers: Dict[str, str] = Field(default_factory=dict)
+
+
+class MockExamSolutionsResponse(BaseModel):
+    """Response returned upon transitioning to self-grading stage, containing solution notes."""
+    model_config = ConfigDict(strict=False)
+
+    session_id: str
+    syllabus_id: str
+    node_id: str
+    node_title: str
+    status: str
+    questions: List[MockExamQuestionWithSolutionResponse]
+    saved_answers: Dict[str, str] = Field(default_factory=dict)
+
+
+class MockExamAnswerSaveRequest(BaseModel):
+    """Draft answer persistence payload during active examination."""
+    model_config = ConfigDict(strict=False)
+
+    question_id: str = Field(..., min_length=1)
+    user_answer: str = Field(default="", max_length=10000)
+
+
+class ExamQuestionGradeItem(BaseModel):
+    """Individual question grading result submitted by the student."""
+    model_config = ConfigDict(strict=False)
+
+    question_id: str = Field(..., min_length=1)
+    grade: Literal["correct", "partial", "incorrect"]
+    user_answer: Optional[str] = Field(default="", max_length=10000)
+
+
+class MockExamSubmitRequest(BaseModel):
+    """Submission payload containing self-graded results and client-side attempt ID."""
+    model_config = ConfigDict(strict=False)
+
+    session_id: str = Field(..., min_length=1)
+    client_attempt_id: Optional[str] = Field(default=None, max_length=64)
+    time_limit_minutes: int = Field(..., ge=1, le=240)
+    duration_seconds: int = Field(default=0, ge=0, le=86400)
+    results: List[ExamQuestionGradeItem] = Field(..., min_length=1)
+
+
+class MockExamAttemptResponse(BaseModel):
+    """Immutable record of an evaluated mock exam attempt."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    syllabus_id: str
+    node_id: str
+    node_title: str
+    total_questions: int
+    correct_count: int
+    partial_count: int
+    incorrect_count: int
+    score_percent: float
+    total_marks: Optional[float] = None
+    earned_marks: Optional[float] = None
+    duration_seconds: int
+    time_limit_minutes: int
+    client_attempt_id: Optional[str] = None
+    completed_at: datetime
+    is_idempotent_duplicate: bool = False
+
+
+class MockExamSubmitResponse(BaseModel):
+    """Response returned after transactional attempt submission and readiness sync."""
+    model_config = ConfigDict(strict=False)
+
+    attempt: MockExamAttemptResponse
+    updated_readiness_summary: PracticeQuestionSummary
+    session_status: str
+
+
+class MockExamHistoryResponse(BaseModel):
+    """List of recent exam attempts for a syllabus or node."""
+    model_config = ConfigDict(strict=False)
+
+    syllabus_id: str
+    total_attempts: int
+    attempts: List[MockExamAttemptResponse]
+
+
 
 
 

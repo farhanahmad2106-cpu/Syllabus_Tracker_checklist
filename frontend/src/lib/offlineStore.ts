@@ -28,7 +28,8 @@ export type MutationType =
   | 'RENAME_SYLLABUS'
   | 'SUBMIT_REVISION_REVIEW'
   | 'SAVE_ACADEMIC_PLAN'
-  | 'LOG_STUDY_SESSION';
+  | 'LOG_STUDY_SESSION'
+  | 'SUBMIT_MOCK_EXAM';
 
 export interface CachedSyllabusRecord {
   id: string; // syllabus ID

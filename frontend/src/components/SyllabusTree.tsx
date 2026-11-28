@@ -55,6 +55,7 @@ export interface SyllabusTreeProps {
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
   questionCounts?: Record<string, number>;
   onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
+  onOpenMockExam?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 
@@ -184,6 +185,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
   onStartFocus,
   questionCounts,
   onOpenQuestions,
+  onOpenMockExam,
 }) => {
   const completedSet = new Set(completedLeafIds);
 
@@ -315,6 +317,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
             onStartFocus={onStartFocus}
             questionCounts={questionCounts}
             onOpenQuestions={onOpenQuestions}
+            onOpenMockExam={onOpenMockExam}
           />
         );
       })}
@@ -380,6 +383,7 @@ interface YearCardProps {
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
   questionCounts?: Record<string, number>;
   onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
+  onOpenMockExam?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const YearCard: React.FC<YearCardProps> = ({
@@ -411,6 +415,7 @@ const YearCard: React.FC<YearCardProps> = ({
   onStartFocus,
   questionCounts,
   onOpenQuestions,
+  onOpenMockExam,
 }) => {
   const contentId = `year-content-${year.id}`;
   const isTarget = highlightedNodeId === year.id;
@@ -497,6 +502,7 @@ const YearCard: React.FC<YearCardProps> = ({
               onStartFocus={onStartFocus}
             questionCounts={questionCounts}
             onOpenQuestions={onOpenQuestions}
+            onOpenMockExam={onOpenMockExam}
             />
           ))}
         </div>
@@ -533,6 +539,7 @@ interface SemesterCardProps {
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
   questionCounts?: Record<string, number>;
   onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
+  onOpenMockExam?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const SemesterCard: React.FC<SemesterCardProps> = ({
@@ -560,6 +567,7 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
   onStartFocus,
   questionCounts,
   onOpenQuestions,
+  onOpenMockExam,
 }) => {
   const semLeaves = getSemesterLeaves(sem);
   const semState = getBranchState(semLeaves);
@@ -661,6 +669,7 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
               onStartFocus={onStartFocus}
             questionCounts={questionCounts}
             onOpenQuestions={onOpenQuestions}
+            onOpenMockExam={onOpenMockExam}
             />
           ))}
         </div>
@@ -697,6 +706,7 @@ interface SubjectCardProps {
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
   questionCounts?: Record<string, number>;
   onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
+  onOpenMockExam?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const SubjectCard: React.FC<SubjectCardProps> = ({
@@ -724,6 +734,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
   onStartFocus,
   questionCounts,
   onOpenQuestions,
+  onOpenMockExam,
 }) => {
   const isEnrolled = isSubjectEnrolled(subj);
   const subjLeaves = getSubjectLeaves(subj, isEnrolled);
@@ -887,6 +898,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
             <ModuleCard
               key={mod.id}
               mod={mod}
+              isEnrolled={isEnrolled}
               completedSet={completedSet}
               nodeProgress={nodeProgress}
               expandedNodes={expandedNodes}
@@ -905,6 +917,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
               onStartFocus={onStartFocus}
             questionCounts={questionCounts}
             onOpenQuestions={onOpenQuestions}
+            onOpenMockExam={onOpenMockExam}
             />
           ))}
         </div>
@@ -918,6 +931,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
 /* ========================================================================= */
 interface ModuleCardProps {
   mod: Module;
+  isEnrolled?: boolean;
   completedSet: Set<string>;
   nodeProgress: Record<string, ProgressSummary>;
   expandedNodes: Record<string, boolean>;
@@ -936,10 +950,12 @@ interface ModuleCardProps {
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
   questionCounts?: Record<string, number>;
   onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
+  onOpenMockExam?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const ModuleCard: React.FC<ModuleCardProps> = ({
   mod,
+  isEnrolled,
   completedSet,
   nodeProgress,
   expandedNodes,
@@ -958,6 +974,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
   onStartFocus,
   questionCounts,
   onOpenQuestions,
+  onOpenMockExam,
 }) => {
   const modLeaves = getModuleLeaves(mod);
   const modState = getBranchState(modLeaves);
@@ -1102,6 +1119,24 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
                 )}
               </button>
             )}
+
+            {/* Module Mock Exam Button */}
+            {onOpenMockExam && isEnrolled !== false && (
+              <button
+                type="button"
+                data-testid={`mock-exam-btn-${mod.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenMockExam(mod.id, 'module', mod.title);
+                }}
+                className="px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors cursor-pointer text-[var(--text-muted)] hover:text-amber-500 dark:hover:text-amber-400 hover:bg-[var(--bg-surface-hover)] border border-transparent"
+                title="Start Timed Mock Exam for this module"
+                aria-label={`Start Timed Mock Exam for module ${mod.title}`}
+              >
+                <Clock className="w-3 h-3 text-amber-500" />
+                <span className="hidden sm:inline">Mock Exam</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1119,6 +1154,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
             <TopicLeafRow
               key={topic.id}
               topic={topic}
+              isEnrolled={isEnrolled}
               isCompleted={completedSet.has(topic.id)}
               disabled={isMutating}
               highlightedNodeId={highlightedNodeId}
@@ -1132,6 +1168,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
               onStartFocus={onStartFocus}
             questionCounts={questionCounts}
             onOpenQuestions={onOpenQuestions}
+            onOpenMockExam={onOpenMockExam}
             />
           ))}
         </div>
@@ -1145,6 +1182,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
 /* ========================================================================= */
 interface TopicLeafRowProps {
   topic: Subtopic;
+  isEnrolled?: boolean;
   isCompleted: boolean;
   disabled: boolean;
   highlightedNodeId: string | null;
@@ -1158,10 +1196,12 @@ interface TopicLeafRowProps {
   onStartFocus?: (nodeId: string, nodeTitle: string) => void;
   questionCounts?: Record<string, number>;
   onOpenQuestions?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
+  onOpenMockExam?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
   topic,
+  isEnrolled,
   isCompleted,
   disabled,
   highlightedNodeId,
@@ -1175,6 +1215,7 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
   onStartFocus,
   questionCounts,
   onOpenQuestions,
+  onOpenMockExam,
 }) => {
   const checkboxId = useId();
   const isTarget = highlightedNodeId === topic.id;
@@ -1296,6 +1337,22 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
             {(questionCounts?.[topic.id] || 0) > 0 && (
               <span className="font-semibold text-[9px] tabular-nums">{questionCounts![topic.id]}</span>
             )}
+          </button>
+        )}
+
+        {onOpenMockExam && isEnrolled !== false && (
+          <button
+            type="button"
+            data-testid={`mock-exam-btn-${topic.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenMockExam(topic.id, 'subtopic', topic.title);
+            }}
+            className="min-h-[44px] min-w-[36px] sm:min-h-0 sm:min-w-0 px-2 sm:px-1.5 py-1 sm:py-0.5 rounded-md text-[10px] flex items-center justify-center gap-1 transition-colors cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500/50 text-[var(--text-muted)] hover:text-amber-500 dark:hover:text-amber-400 hover:bg-[var(--bg-surface-hover)] border border-transparent"
+            title="Start Timed Mock Exam on this subtopic"
+            aria-label={`Mock Exam for ${topic.title}`}
+          >
+            <Clock className="w-3.5 h-3.5 text-amber-500" />
           </button>
         )}
 

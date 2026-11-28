@@ -50,6 +50,9 @@ const FlashcardDeckModal = React.lazy(() =>
 const PracticeQuestionsModal = React.lazy(() =>
   import('./components/PracticeQuestionsModal').then((m) => ({ default: m.PracticeQuestionsModal }))
 );
+const MockExamModal = React.lazy(() =>
+  import('./components/MockExamModal').then((m) => ({ default: m.MockExamModal }))
+);
 const StudyAssistantDrawer = React.lazy(() =>
   import('./components/StudyAssistantDrawer').then((m) => ({ default: m.StudyAssistantDrawer }))
 );
@@ -161,6 +164,7 @@ export const DashboardApp: React.FC = () => {
   const [assistantScope, setAssistantScope] = useState<{ leafId?: string | null; leafTitle?: string | null }>({});
   const [activeFlashcardLeaf, setActiveFlashcardLeaf] = useState<{ leafId: string; leafTitle: string } | null>(null);
   const [activeQuestionNode, setActiveQuestionNode] = useState<{ id: string; tier: 'module' | 'subtopic'; title: string } | null>(null);
+  const [activeMockExamNode, setActiveMockExamNode] = useState<{ id: string; tier: 'module' | 'subtopic'; title: string } | null>(null);
   const [incomingSharedFile, setIncomingSharedFile] = useState<File | null>(null);
   const [incomingSharedUrl, setIncomingSharedUrl] = useState<string | null>(null);
 
@@ -290,6 +294,16 @@ export const DashboardApp: React.FC = () => {
       // Priority 1.8: Flashcard deck modal
       if (activeFlashcardLeaf !== null) {
         setActiveFlashcardLeaf(null);
+        return true;
+      }
+      // Priority 1.9: Mock Exam modal
+      if (activeMockExamNode !== null) {
+        setActiveMockExamNode(null);
+        return true;
+      }
+      // Priority 1.10: Practice questions modal
+      if (activeQuestionNode !== null) {
+        setActiveQuestionNode(null);
         return true;
       }
       // Priority 2: Confirm delete modal
@@ -988,6 +1002,7 @@ export const DashboardApp: React.FC = () => {
                   onOpenNote={openNoteDrawer}
                   onOpenResource={openResourceModal}
                   onOpenQuestions={(id, tier, title) => setActiveQuestionNode({ id, tier, title })}
+                  onOpenMockExam={(id, tier, title) => setActiveMockExamNode({ id, tier, title })}
                   targetNodeId={targetNavNodeId}
                   onTargetNodeNavigated={() => setTargetNavNodeId(null)}
                   academicPlansMap={academicPlansMap}
@@ -1250,6 +1265,27 @@ export const DashboardApp: React.FC = () => {
             nodeTitle={activeQuestionNode.title}
             nodeTier={activeQuestionNode.tier}
             onQuestionCountsChange={handleQuestionCountChange}
+            onStartMockExam={(nodeId, nodeTier, nodeTitle) => {
+              setActiveQuestionNode(null);
+              setActiveMockExamNode({ id: nodeId, tier: nodeTier, title: nodeTitle });
+            }}
+          />
+        )}
+      </React.Suspense>
+
+      {/* Phase 17 Cycle A: Timed Mock Exam & Automatic Self-Grading Modal */}
+      <React.Suspense fallback={null}>
+        {activeMockExamNode && activeSyllabus && (
+          <MockExamModal
+            isOpen={Boolean(activeMockExamNode)}
+            onClose={() => setActiveMockExamNode(null)}
+            syllabusId={activeSyllabus.syllabus.id}
+            targetNodeId={activeMockExamNode.id}
+            targetNodeTier={activeMockExamNode.tier}
+            targetNodeTitle={activeMockExamNode.title}
+            onExamCompleted={() => {
+              refreshList();
+            }}
           />
         )}
       </React.Suspense>

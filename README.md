@@ -47,6 +47,8 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Global Windows CLI](#-global-windows-cli)
 - [Offline-First Architecture](#-offline-first-architecture)
 - [Phase 15 — Cycle A: Pomodoro Focus Timer & Study Session Analytics](#-phase-15--cycle-a-pomodoro-focus-timer--study-session-analytics)
+- [Phase 16: AI Exam Question Generator, Smart Daily Study Agenda & Frontend Bundle Optimization](#-phase-16-ai-exam-question-generator-smart-daily-study-agenda--frontend-bundle-optimization)
+- [Phase 17 — Cycle A: Interactive Quiz & Timed Mock Exam Mode, Guided Self-Grading & Offline Synchronization](#-phase-17--cycle-a-interactive-quiz--timed-mock-exam-mode-guided-self-grading--offline-synchronization)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -991,6 +993,88 @@ npm --prefix frontend test -- src/__tests__/PracticeQuestionsModal.test.tsx src/
 npm --prefix frontend run typecheck
 
 # Production build and chunk size audit
+npm --prefix frontend run build
+```
+
+---
+
+## ⏱️ Phase 17 — Cycle A: Interactive Quiz & Timed Mock Exam Mode, Guided Self-Grading & Offline Synchronization
+
+Phase 17 introduces a complete, distraction-free examination workflow that bridges practice question banks and exam readiness tracking. Students can launch timed mock exams from enrolled Tier-4 Modules or Tier-5 Subtopics, write grounded responses under timed pressure, evaluate their answers against grounded solution notes through guided self-grading, and synchronize their question readiness and attempt history locally and remotely.
+
+### 🎯 Core Three-Stage Examination Workflow
+
+```
+[ Setup Stage ] ─────────► [ Active Timed Exam ] ─────────► [ Guided Self-Grading ] ─────────► [ Readiness Sync & History ]
+• Scope: Module/Topic     • Distraction-free runner         • Solution notes & quotes        • Score: ((C + 0.5P)/T)*100
+• Filters: All / Weak     • Countdown timer (MM:SS)         • Student answer side-by-side    • Update pq readiness
+• Count: 3, 5, 10, All    • Navigation & review flags       • Self-grade: C / P / I          • Outbox sync if offline
+• Time limit: 1-240m      • Draft answer persistence        • Mandatory completion check     • Client-attempt idempotency
+```
+
+1. **Stage 1: Scope Target & Session Configuration:**
+   - **Target Scope Validation:** Targeted node must be an enrolled Tier-4 Module or Tier-5 Subtopic belonging to the active syllabus. Tier 1–3 nodes, foreign nodes, and unenrolled electives are rejected with HTTP `422 Unprocessable Entity`.
+   - **Question Filters:** Supports `all` (entire enrolled question bank) and `unattempted_and_needs_practice` (targeting unvisited questions and weak spots).
+   - **Exam Sizing:** Configurable counts of 3, 5, 10, or all available questions with deterministic ordering.
+   - **Time Limits:** Configurable limits (1–240 minutes) with timestamp-based server expiration (`expires_at`).
+2. **Stage 2: Active Timed Examination Runner:**
+   - Distraction-free exam view hiding all `answer_notes` and `source_quote` groundings until submission.
+   - Timestamp-based countdown timer with visual warning when $\le 20\%$ time remains. Automatic transition to grading when time expires.
+   - Local and remote auto-saving of written student responses (`PUT /api/syllabus/{syllabus_id}/exams/{session_id}/answers`).
+   - Question navigator with completion checks and review flags.
+3. **Stage 3: Guided Self-Grading & Grounding Comparison:**
+   - Concluding or expiring the exam triggers session completion (`POST .../exams/{session_id}/finish`), unlocking official `answer_notes` and verbatim `source_quote` citations.
+   - Side-by-side or stacked presentation: Student's locked written response vs. official grounded solution notes.
+   - Evaluation buttons for each question:
+     - **Correct (100%):** Marks question as `solved`.
+     - **Partial (50%):** Marks question as `needs_practice`.
+     - **Incorrect (0%):** Marks question as `needs_practice`.
+   - Dynamic real-time score computation:
+     $$\text{Score \%} = \left(\frac{\text{Correct} + 0.5 \times \text{Partial}}{\text{Total Questions}}\right) \times 100$$
+4. **Finalization, Idempotency & Readiness Synchronization:**
+   - Transactional submission via `POST /api/syllabus/{syllabus_id}/exams/submit`.
+   - **Idempotency Guarantee:** Client generates a deterministic `client_attempt_id` per finalization. The backend computes a SHA-256 fingerprint over `(syllabus_id, node_id, total_questions, correct_count, partial_count, incorrect_count, score_percent, results)`. Identical retransmissions return HTTP `200 OK` with the existing attempt record; conflicting payloads with the same `client_attempt_id` are rejected with HTTP `409 Conflict`.
+   - **Question Bank Synchronization:** Updates authoritative `readiness_status` on each PracticeQuestion record in the same database transaction.
+   - **Immutable History:** Creates an immutable record in `mock_exam_attempts` storing score, question counts, marks, duration, and completion timestamp.
+5. **Offline-First Resilience:**
+   - If connectivity fails during exam finalization, the attempt payload is queued into IndexedDB outbox with type `SUBMIT_MOCK_EXAM`.
+   - The user receives immediate local confirmation with computed score and local readiness preview.
+   - Once online, `useOfflineSync` automatically replays `SUBMIT_MOCK_EXAM` transactions to the backend.
+
+### 📐 Academic & Structural Invariants
+
+- **Five-Tier Canonical Hierarchy:** Preserves Year $\to$ Semester $\to$ Subject $\to$ Module $\to$ Subtopic without alteration.
+- **Leaf-Only Completion Isolation:** Preserves `UNIQUE(syllabus_id, leaf_id)` and leaf weighting ($w = 1$). Mock exam sessions, grades, and submissions **never** modify syllabus leaf completions, progress percentages, or completion event logs.
+- **Elective Exclusion:** Questions belonging to unenrolled electives never enter exam candidate pools, submission evaluations, or readiness summaries.
+- **Additive Database Migrations:** Tables `mock_exam_sessions` and `mock_exam_attempts` are created via idempotent DDL in `init_db` with SQLite partial unique index `uq_mock_exam_attempts_syllabus_client_attempt_id` where `client_attempt_id IS NOT NULL`.
+
+### 🔌 API Endpoints
+
+| Method | Endpoint | Description | Status Code |
+|---|---|---|---|
+| `POST` | `/api/syllabus/{syllabus_id}/exams/start` | Creates a new timed mock exam session | `201 Created` |
+| `GET` | `/api/syllabus/{syllabus_id}/exams/history` | Retrieves recent mock exam attempt history | `200 OK` |
+| `GET` | `/api/syllabus/{syllabus_id}/exams/{session_id}` | Retrieves session status, timer, and questions | `200 OK` |
+| `PUT` | `/api/syllabus/{syllabus_id}/exams/{session_id}/answers` | Persists student draft answer for a question | `200 OK` |
+| `POST` | `/api/syllabus/{syllabus_id}/exams/{session_id}/finish` | Concludes exam and unlocks solution notes | `200 OK` |
+| `GET` | `/api/syllabus/{syllabus_id}/exams/{session_id}/solutions` | Fetches unlocked solutions for grading | `200 OK` |
+| `POST` | `/api/syllabus/{syllabus_id}/exams/submit` | Finalizes grading, logs attempt & updates readiness | `201 Created` / `200 OK` / `409 Conflict` |
+
+### 🧪 Verification & Audit Results
+
+- **Backend Pytest Suite:** `271/271 passed` (Full suite: 350.83s; `backend/tests/test_mock_exams.py` 8/8 passed in 1.34s).
+- **Frontend Vitest Suite:** `227/227 passed` across 28 test files (`src/__tests__/MockExamModal.test.tsx` 4/4 passed).
+- **TypeScript Typecheck:** `tsc -b` and `tsc --noEmit` exited with code 0 (zero errors).
+- **Frontend Production Build:** Code-split into `MockExamModal-Du2ppb5b.js` (30.33 kB, 6.76 kB gzip). Zero JavaScript chunks $> 500\text{ kB}$ (main bundle is 274.66 kB).
+
+```powershell
+# Run backend exam test suite
+backend\venv\Scripts\python.exe -m pytest backend/tests/test_mock_exams.py -v
+
+# Run frontend exam test suite
+npm --prefix frontend test -- src/__tests__/MockExamModal.test.tsx src/__tests__/AnalyticsDashboard.test.tsx --run
+
+# Run frontend production build
 npm --prefix frontend run build
 ```
 

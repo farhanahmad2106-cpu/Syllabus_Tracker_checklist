@@ -24,6 +24,7 @@ import {
   fetchAcademicPlan,
   fetchDueRevisions,
   fetchExamReadinessAnalytics,
+  fetchMockExamHistory,
   fetchSyllabusAnalytics,
   fetchSyllabus,
   fetchSyllabusPacing,
@@ -41,6 +42,7 @@ import type {
   DueRevisionItem,
   ExamReadinessAnalyticsResponse,
   HierarchicalSyllabus,
+  MockExamAttempt,
   PacingMetrics,
   Subject,
   SyllabusAnalytics,
@@ -90,6 +92,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   const [totalDue, setTotalDue] = useState<number>(0);
   const [academicPlan, setAcademicPlan] = useState<AcademicPlanResponse | null>(academicPlanProp || null);
   const [examReadiness, setExamReadiness] = useState<ExamReadinessAnalyticsResponse | null>(null);
+  const [recentExams, setRecentExams] = useState<MockExamAttempt[]>([]);
   const [fetchedSyllabus, setFetchedSyllabus] = useState<HierarchicalSyllabus | null>(syllabusProp || null);
   const [fetchedCompletedLeafIds, setFetchedCompletedLeafIds] = useState<string[]>(completedLeafIdsProp || []);
   const [fetchedPacingData, setFetchedPacingData] = useState<Record<string, PacingMetrics>>({});
@@ -155,11 +158,12 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       setError(null);
 
       try {
-        const [analyticsRes, revisionsRes, planRes, readinessRes] = await Promise.all([
+        const [analyticsRes, revisionsRes, planRes, readinessRes, examHistoryRes] = await Promise.all([
           fetchSyllabusAnalytics(syllabusId),
           fetchDueRevisions(syllabusId, includeUpcoming, 50),
           fetchAcademicPlan(syllabusId).catch(() => null),
           fetchExamReadinessAnalytics(syllabusId).catch(() => null),
+          fetchMockExamHistory(syllabusId, undefined, 5).catch(() => null),
         ]);
 
         setAnalytics(analyticsRes);
@@ -167,6 +171,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         setTotalDue(revisionsRes.total_due);
         if (planRes) setAcademicPlan(planRes);
         if (readinessRes) setExamReadiness(readinessRes);
+        if (examHistoryRes?.attempts) setRecentExams(examHistoryRes.attempts);
 
         // Cache snapshot in localStorage for offline resilience
         try {
@@ -178,6 +183,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
               totalDue: revisionsRes.total_due,
               academicPlan: planRes,
               examReadiness: readinessRes,
+              recentExams: examHistoryRes?.attempts || [],
               cachedAt: Date.now(),
             })
           );
@@ -195,6 +201,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             setTotalDue(parsed.totalDue || 0);
             if (parsed.academicPlan) setAcademicPlan(parsed.academicPlan);
             if (parsed.examReadiness) setExamReadiness(parsed.examReadiness);
+            if (parsed.recentExams) setRecentExams(parsed.recentExams);
             setError(
               'Operating in offline preview mode. Displaying cached study analytics.'
             );
@@ -624,17 +631,17 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-bold text-[var(--text-primary)] tabular-nums">
-              {examReadiness ? `${Math.round(examReadiness.overall.readiness_percent)}%` : '0%'}
+              {examReadiness?.overall ? `${Math.round(examReadiness.overall.readiness_percent)}%` : '0%'}
             </span>
             <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-              {examReadiness ? `${examReadiness.overall.solved}/${examReadiness.overall.total}` : '0/0'} solved
+              {examReadiness?.overall ? `${examReadiness.overall.solved}/${examReadiness.overall.total}` : '0/0'} solved
             </span>
           </div>
           <div className="w-full bg-[var(--bg-surface-hover)] rounded-full h-1.5 overflow-hidden">
             <div
               className="bg-violet-500 h-1.5 rounded-full transition-all duration-300"
               style={{
-                width: `${examReadiness?.overall.readiness_percent ?? 0}%`,
+                width: `${examReadiness?.overall?.readiness_percent ?? 0}%`,
               }}
             />
           </div>
@@ -1464,14 +1471,14 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
               Practice questions and past-paper problems mapped to syllabus modules and subtopics (enrolled courses only).
             </p>
           </div>
-          {examReadiness && examReadiness.overall.total > 0 && (
+          {examReadiness?.overall && examReadiness.overall.total > 0 && (
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20 self-start sm:self-auto tabular-nums">
               {Math.round(examReadiness.overall.readiness_percent)}% Exam Ready
             </span>
           )}
         </div>
 
-        {examReadiness && examReadiness.overall.total > 0 ? (
+        {examReadiness?.overall && examReadiness.overall.total > 0 ? (
           <div className="space-y-4 pt-1">
             {/* Aggregate Progress Stats */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-xs">
@@ -1542,6 +1549,66 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Recent Mock Exam Scores */}
+            <div className="space-y-2 pt-2" data-testid="recent-mock-exams-section">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center justify-between">
+                <span>Recent Mock Exam Scores</span>
+                {recentExams.length > 0 && (
+                  <span className="text-[10px] lowercase font-normal text-[var(--text-secondary)]">
+                    last {recentExams.length} attempt{recentExams.length > 1 ? 's' : ''}
+                  </span>
+                )}
+              </h4>
+              {recentExams.length > 0 ? (
+                <div className="space-y-2">
+                  {recentExams.map((attempt) => (
+                    <div
+                      key={attempt.id}
+                      data-testid={`mock-exam-item-${attempt.id}`}
+                      className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/60 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-[var(--text-primary)] truncate">
+                            {attempt.node_title}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-[var(--bg-surface-hover)] text-[var(--text-muted)]">
+                            {attempt.total_questions} Qs
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] text-[var(--text-muted)]">
+                          <span>{new Date(attempt.completed_at || attempt.created_at || '').toLocaleDateString()}</span>
+                          <span>•</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-medium">{attempt.correct_count} correct</span>
+                          <span>•</span>
+                          <span className="text-amber-600 dark:text-amber-400 font-medium">{attempt.partial_count} partial</span>
+                          <span>•</span>
+                          <span className="text-rose-600 dark:text-rose-400 font-medium">{attempt.incorrect_count} incorrect</span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span
+                          className={`text-base font-bold tabular-nums ${
+                            attempt.score_percent >= 80
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : attempt.score_percent >= 50
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {Math.round(attempt.score_percent)}%
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl border border-dashed border-[var(--border-subtle)] text-center text-xs text-[var(--text-muted)]">
+                  No mock exams completed yet. Launch a timed exam from any enrolled module or subtopic.
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <div className="py-6 text-center text-xs text-[var(--text-muted)] space-y-1">

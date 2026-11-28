@@ -579,6 +579,194 @@ class PracticeQuestion(SQLModel, table=True):
     )
 
 
+class MockExamAttempt(SQLModel, table=True):
+    """Immutable record of a completed or expired mock exam attempt."""
+    __tablename__ = "mock_exam_attempts"
+    __table_args__ = (
+        Index("ix_mock_exam_attempts_syllabus_node", "syllabus_id", "node_id"),
+        Index("ix_mock_exam_attempts_syllabus_completed", "syllabus_id", "completed_at"),
+        Index(
+            "uq_mock_exam_attempts_syllabus_client_attempt_id",
+            "syllabus_id",
+            "client_attempt_id",
+            unique=True,
+            sqlite_where=Column("client_attempt_id").is_not(None),
+        ),
+        CheckConstraint("total_questions >= 1", name="ck_mock_exam_attempts_total_questions"),
+        CheckConstraint("correct_count >= 0", name="ck_mock_exam_attempts_correct_count"),
+        CheckConstraint("partial_count >= 0", name="ck_mock_exam_attempts_partial_count"),
+        CheckConstraint("incorrect_count >= 0", name="ck_mock_exam_attempts_incorrect_count"),
+        CheckConstraint("score_percent >= 0.0 AND score_percent <= 100.0", name="ck_mock_exam_attempts_score_percent"),
+        CheckConstraint("time_limit_minutes >= 1 AND time_limit_minutes <= 240", name="ck_mock_exam_attempts_time_limit"),
+        CheckConstraint("duration_seconds >= 0", name="ck_mock_exam_attempts_duration_seconds"),
+    )
+
+    id: str = DBField(
+        default_factory=lambda: f"exam_{uuid4().hex[:12]}",
+        primary_key=True,
+    )
+
+    syllabus_id: str = DBField(
+        index=True,
+        foreign_key="syllabi.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+
+    node_id: str = DBField(
+        index=True,
+        nullable=False,
+    )
+
+    node_title: str = DBField(
+        nullable=False,
+    )
+
+    total_questions: int = DBField(
+        nullable=False,
+    )
+
+    correct_count: int = DBField(
+        default=0,
+        nullable=False,
+    )
+
+    partial_count: int = DBField(
+        default=0,
+        nullable=False,
+    )
+
+    incorrect_count: int = DBField(
+        default=0,
+        nullable=False,
+    )
+
+    score_percent: float = DBField(
+        nullable=False,
+    )
+
+    total_marks: Optional[float] = DBField(
+        default=None,
+        nullable=True,
+    )
+
+    earned_marks: Optional[float] = DBField(
+        default=None,
+        nullable=True,
+    )
+
+    duration_seconds: int = DBField(
+        default=0,
+        nullable=False,
+    )
+
+    time_limit_minutes: int = DBField(
+        nullable=False,
+    )
+
+    client_attempt_id: Optional[str] = DBField(
+        default=None,
+        max_length=64,
+        nullable=True,
+        index=True,
+    )
+
+    payload_hash: str = DBField(
+        max_length=64,
+        nullable=False,
+    )
+
+    completed_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class MockExamSession(SQLModel, table=True):
+    """Persisted examination session tracking question scope, expiration, and answer drafts."""
+    __tablename__ = "mock_exam_sessions"
+    __table_args__ = (
+        Index("ix_mock_exam_sessions_syllabus_node", "syllabus_id", "node_id"),
+        Index("ix_mock_exam_sessions_syllabus_status", "syllabus_id", "status"),
+        CheckConstraint("status IN ('active', 'grading', 'expired', 'submitted', 'cancelled')", name="ck_mock_exam_sessions_status"),
+        CheckConstraint("time_limit_minutes >= 1 AND time_limit_minutes <= 240", name="ck_mock_exam_sessions_time_limit"),
+    )
+
+    id: str = DBField(
+        default_factory=lambda: f"mes_{uuid4().hex[:12]}",
+        primary_key=True,
+    )
+
+    syllabus_id: str = DBField(
+        index=True,
+        foreign_key="syllabi.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+
+    node_id: str = DBField(
+        index=True,
+        nullable=False,
+    )
+
+    node_title: str = DBField(
+        nullable=False,
+    )
+
+    question_ids_json: str = DBField(
+        default="[]",
+        nullable=False,
+        description="Serialized list of question IDs in exam order",
+    )
+
+    question_order_json: str = DBField(
+        default="[]",
+        nullable=False,
+        description="Serialized list of question IDs in order",
+    )
+
+    saved_answers_json: str = DBField(
+        default="{}",
+        nullable=False,
+        description="Serialized map of question_id -> user_answer",
+    )
+
+    time_limit_minutes: int = DBField(
+        nullable=False,
+    )
+
+    started_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    expires_at: datetime = DBField(
+        nullable=False,
+    )
+
+    status: str = DBField(
+        default="active",
+        nullable=False,
+        index=True,
+    )
+
+    client_attempt_id: Optional[str] = DBField(
+        default=None,
+        max_length=64,
+        nullable=True,
+    )
+
+    created_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    updated_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
 class SyllabusRecord(Base):
     """Stores the canonical syllabus metadata and serialized hierarchy JSON."""
     __tablename__ = "syllabi"
@@ -674,6 +862,18 @@ class SyllabusRecord(Base):
 
     practice_questions = relationship(
         PracticeQuestion,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    mock_exam_attempts = relationship(
+        MockExamAttempt,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    mock_exam_sessions = relationship(
+        MockExamSession,
         cascade="all, delete-orphan",
         passive_deletes=True,
     )

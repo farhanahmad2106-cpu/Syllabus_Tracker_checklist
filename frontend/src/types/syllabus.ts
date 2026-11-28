@@ -889,6 +889,89 @@ export interface DailyStudyAgendaResponse {
   items: AgendaTaskItem[];
 }
 
+// ===========================================================================
+// Phase 17: Interactive Quiz & Timed Mock Exam Types
+// ===========================================================================
+
+export interface MockExamQuestion {
+  id: string;
+  syllabus_id?: string;
+  node_id?: string;
+  question_text: string;
+  exam_year?: number | null;
+  paper_label?: string | null;
+  difficulty?: 'easy' | 'medium' | 'hard';
+  marks?: number | null;
+  readiness_status?: 'unattempted' | 'needs_practice' | 'solved';
+  created_by?: string | null;
+  created_at?: string;
+  answer_notes?: string | null;
+  source_quote?: string | null;
+}
+
+export interface MockExamSession {
+  session_id: string;
+  syllabus_id: string;
+  node_id: string;
+  node_title: string;
+  question_ids: string[];
+  questions: MockExamQuestion[];
+  total_questions: number;
+  time_limit_minutes: number;
+  started_at: string;
+  expires_at: string;
+  status: 'active' | 'grading' | 'expired' | 'submitted' | 'cancelled';
+  saved_answers: Record<string, string>;
+}
+
+export type ExamQuestionGrade = 'correct' | 'partial' | 'incorrect';
+
+export interface ExamQuestionGradeItem {
+  question_id: string;
+  grade: ExamQuestionGrade;
+  user_answer?: string;
+}
+
+export interface MockExamSubmitRequest {
+  session_id: string;
+  client_attempt_id?: string | null;
+  time_limit_minutes: number;
+  duration_seconds: number;
+  results: ExamQuestionGradeItem[];
+}
+
+export interface MockExamAttempt {
+  id: string;
+  syllabus_id: string;
+  node_id: string;
+  node_title: string;
+  total_questions: number;
+  correct_count: number;
+  partial_count: number;
+  incorrect_count: number;
+  score_percent: number;
+  total_marks?: number | null;
+  earned_marks?: number | null;
+  duration_seconds: number;
+  time_limit_minutes: number;
+  client_attempt_id?: string | null;
+  completed_at: string;
+  created_at?: string;
+  is_idempotent_duplicate?: boolean;
+}
+
+export interface MockExamSubmitResponse {
+  attempt: MockExamAttempt;
+  updated_readiness_summary: PracticeQuestionSummary;
+  session_status: string;
+}
+
+export interface MockExamHistoryResponse {
+  syllabus_id: string;
+  total_attempts: number;
+  attempts: MockExamAttempt[];
+}
+
 
 
 

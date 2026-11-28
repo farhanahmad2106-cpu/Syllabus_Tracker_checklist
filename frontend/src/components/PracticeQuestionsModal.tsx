@@ -40,6 +40,7 @@ interface PracticeQuestionsModalProps {
   nodeTier: 'module' | 'subtopic';
   nodeTitle: string;
   onQuestionCountsChange?: (nodeId: string, count: number) => void;
+  onStartMockExam?: (nodeId: string, nodeTier: 'module' | 'subtopic', nodeTitle: string) => void;
 }
 
 export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
@@ -50,6 +51,7 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
   nodeTier,
   nodeTitle,
   onQuestionCountsChange,
+  onStartMockExam,
 }) => {
   const [questions, setQuestions] = useState<PracticeQuestion[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -349,13 +351,32 @@ export const PracticeQuestionsModal: React.FC<PracticeQuestionsModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors shrink-0 cursor-pointer"
-            aria-label="Close modal"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onStartMockExam && (
+              <button
+                type="button"
+                data-testid="start-mock-exam-btn"
+                disabled={questions.length === 0}
+                onClick={() => {
+                  if (nodeId && questions.length > 0) {
+                    onClose();
+                    onStartMockExam(nodeId, nodeTier, nodeTitle);
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-bold rounded-lg bg-violet-600 hover:bg-violet-700 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow-xs flex items-center gap-1.5 transition-all cursor-pointer min-h-[36px]"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Start Timed Mock Exam</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors shrink-0 cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
+              aria-label="Close modal"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Readiness Summary Bar */}
