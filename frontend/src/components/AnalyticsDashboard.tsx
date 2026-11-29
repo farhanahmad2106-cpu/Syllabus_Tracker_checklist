@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Award,
+  Bell,
   Calendar,
   CheckCircle2,
   Clock,
@@ -74,6 +75,7 @@ interface AnalyticsDashboardProps {
   ) => void;
   syllabiList?: Array<{ id: string; title: string }>;
   onNavigateToCrossSyllabusNode?: (syllabusId: string, nodeId: string) => void;
+  onOpenReminders?: () => void;
 }
 
 
@@ -94,6 +96,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   onStartFocus,
   syllabiList,
   onNavigateToCrossSyllabusNode,
+  onOpenReminders,
 }) => {
   const [dashboardTab, setDashboardTab] = useState<'overview' | 'map'>('overview');
   const [analytics, setAnalytics] = useState<SyllabusAnalytics | null>(null);
@@ -924,6 +927,19 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
               <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 animate-in fade-in">
                 {calendarSyncFeedback}
               </span>
+            )}
+            {onOpenReminders && (
+              <button
+                type="button"
+                data-testid="analytics-open-reminders-btn"
+                onClick={onOpenReminders}
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Configure smart notifications for spaced-repetition digests and exam countdowns"
+                aria-label="Study & Exam Reminders Settings"
+              >
+                <Bell className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Reminders</span>
+              </button>
             )}
             <button
               type="button"

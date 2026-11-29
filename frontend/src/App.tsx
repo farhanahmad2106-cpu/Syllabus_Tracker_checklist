@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   BarChart2,
+  Bell,
   BookOpen,
   Bot,
   Cpu,
@@ -63,13 +64,18 @@ const StudyAssistantDrawer = React.lazy(() =>
 const SharedSyllabusView = React.lazy(() =>
   import('./components/SharedSyllabusView').then((m) => ({ default: m.SharedSyllabusView }))
 );
+const RemindersSettingsModal = React.lazy(() =>
+  import('./components/RemindersSettingsModal').then((m) => ({ default: m.RemindersSettingsModal }))
+);
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { usePomodoroTimer } from './hooks/usePomodoroTimer';
+import { useSmartReminders } from './hooks/useSmartReminders';
 import { useSyllabus } from './hooks/useSyllabus';
 import { useTheme } from './hooks/useTheme';
 import {
   downloadExportMarkdown,
   fetchAcademicPlan,
+  fetchDueRevisions,
   updateSubjectAcademicPlan,
 } from './lib/api';
 import { enqueueMutation } from './lib/offlineStore';
@@ -175,6 +181,8 @@ export const DashboardApp: React.FC = () => {
   const [activeMockExamNode, setActiveMockExamNode] = useState<{ id: string; tier: 'module' | 'subtopic'; title: string } | null>(null);
   const [incomingSharedFile, setIncomingSharedFile] = useState<File | null>(null);
   const [incomingSharedUrl, setIncomingSharedUrl] = useState<string | null>(null);
+  const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
+  const [activeDueRevisionsCount, setActiveDueRevisionsCount] = useState<number>(0);
 
   // Phase 15: Global Pomodoro Timer Hook
   const pomodoroTimer = usePomodoroTimer({
@@ -380,6 +388,54 @@ export const DashboardApp: React.FC = () => {
       return true;
     });
   }, [syllabi]);
+
+  // Phase 18 Cycle B (ii): Spaced-Repetition Smart Notifications & Exam Reminders
+  useEffect(() => {
+    if (!activeSyllabus?.syllabus?.id) {
+      setActiveDueRevisionsCount(0);
+      return;
+    }
+    let isSubscribed = true;
+    fetchDueRevisions(activeSyllabus.syllabus.id)
+      .then((res) => {
+        if (isSubscribed && res) {
+          setActiveDueRevisionsCount(res.total_due ?? 0);
+        }
+      })
+      .catch(() => {
+        if (isSubscribed) setActiveDueRevisionsCount(0);
+      });
+    return () => {
+      isSubscribed = false;
+    };
+  }, [activeSyllabus?.syllabus?.id]);
+
+  const reminderSyllabi = useMemo(() => {
+    if (!activeSyllabus) {
+      return uniqueSyllabi.map((s) => ({
+        id: s.id,
+        title: s.title,
+      }));
+    }
+    return [
+      {
+        id: activeSyllabus.syllabus.id,
+        title: activeSyllabus.syllabus.title,
+        deadlines: pacingData,
+        syllabus: activeSyllabus.syllabus,
+        completedLeafIds: activeSyllabus.completed_leaf_ids,
+        dueRevisionsCount: activeDueRevisionsCount,
+      },
+      ...uniqueSyllabi
+        .filter((s) => s.id !== activeSyllabus.syllabus.id)
+        .map((s) => ({ id: s.id, title: s.title })),
+    ];
+  }, [activeSyllabus, pacingData, uniqueSyllabi, activeDueRevisionsCount]);
+
+  const smartReminders = useSmartReminders({
+    userId: user?.id,
+    syllabi: reminderSyllabi,
+  });
 
   const handleRefresh = async () => {
     if (isRefreshing) return;
@@ -588,6 +644,26 @@ export const DashboardApp: React.FC = () => {
                 : 'Ollama: Offline (Rule fallback)'}
             </span>
           </div>
+
+          {/* Smart Reminders Toolbar Button */}
+          <button
+            type="button"
+            data-testid="header-reminders-btn"
+            onClick={() => setIsRemindersModalOpen(true)}
+            className="relative p-2 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-xl hover:bg-[var(--bg-surface-hover)] transition-colors border border-[var(--border-subtle)] focus:outline-hidden focus:ring-2 focus:ring-emerald-500/50 cursor-pointer"
+            title={`Study & Exam Reminders (${smartReminders.scheduledCount} scheduled)`}
+            aria-label={`Study & Exam Reminders, ${smartReminders.scheduledCount} scheduled`}
+          >
+            <Bell className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            {smartReminders.preferences.enabled && smartReminders.scheduledCount > 0 && (
+              <span
+                data-testid="reminders-count-badge"
+                className="absolute -top-1 -right-1 flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold text-white bg-emerald-600 rounded-full shadow-xs"
+              >
+                {smartReminders.scheduledCount > 9 ? '9+' : smartReminders.scheduledCount}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -1121,6 +1197,7 @@ export const DashboardApp: React.FC = () => {
                     onNavigateToNode={handleDeepNavigate}
                     syllabiList={uniqueSyllabi.map((s) => ({ id: s.id, title: s.title }))}
                     onNavigateToCrossSyllabusNode={handleCrossSyllabusNavigate}
+                    onOpenReminders={() => setIsRemindersModalOpen(true)}
                     onStartFocus={(nodeId, nodeTitle, _estMins, targetSyllabusId) => {
                       pomodoroTimer.start(
                         nodeId,
@@ -1379,6 +1456,17 @@ export const DashboardApp: React.FC = () => {
         isOpen={isLoginModalOpen}
         onClose={() => setIsLoginModalOpen(false)}
       />
+
+      {/* Phase 18 Cycle B (ii): Smart Study & Exam Reminders Modal */}
+      <React.Suspense fallback={null}>
+        {isRemindersModalOpen && (
+          <RemindersSettingsModal
+            isOpen={isRemindersModalOpen}
+            onClose={() => setIsRemindersModalOpen(false)}
+            reminders={smartReminders}
+          />
+        )}
+      </React.Suspense>
     </div>
   );
 };

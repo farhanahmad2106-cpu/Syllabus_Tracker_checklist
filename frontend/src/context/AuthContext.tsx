@@ -19,6 +19,7 @@ import {
   setOnUnauthorizedHandler,
 } from '../lib/api';
 import { clearAllPendingMutations } from '../lib/offlineStore';
+import { clearAllScheduledReminders } from '../lib/notificationScheduler';
 
 export interface AuthContextValue {
   user: UserProfile | null;
@@ -86,9 +87,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       if (currentId) {
         await clearAllPendingMutations(currentId);
+        await clearAllScheduledReminders(currentId);
       }
     } catch (err) {
-      console.warn('[AuthContext] Failed to clear outbox on logout:', err);
+      console.warn('[AuthContext] Failed to clear outbox or reminders on logout:', err);
     }
     updateSession(null, null);
     setError(null);

@@ -54,6 +54,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 17 — Cycle C: Automated GitHub Actions CI/CD & Cross-Platform Build Verification Pipeline](#-phase-17--cycle-c-automated-github-actions-cicd--cross-platform-build-verification-pipeline)
 - [Phase 18 — Cycle A: Automated GitHub Release & Cryptographically Signed Android APK/AAB Pipeline](#-phase-18--cycle-a-automated-github-release--cryptographically-signed-android-apkaab-pipeline)
 - [Phase 18 — Cycle B: Google OAuth 2.0 ID-Token Authentication, Secure Multi-User Syllabus Persistence & Zero-File-Bucket Architecture](#-phase-18--cycle-b-google-oauth-20-id-token-authentication-secure-multi-user-syllabus-persistence--zero-file-bucket-architecture)
+- [Phase 18 — Cycle B (ii): Spaced-Repetition Smart Notifications & Exam Countdown Reminders](#-phase-18--cycle-b-ii-spaced-repetition-smart-notifications--exam-countdown-reminders)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1485,6 +1486,46 @@ Authorization: Bearer <session_jwt>
   "message": "Successfully claimed 1 legacy syllabus records into your account."
 }
 ```
+
+---
+
+## 🔔 Phase 18 — Cycle B (ii): Spaced-Repetition Smart Notifications & Exam Countdown Reminders
+
+Phase 18 Cycle B (ii) introduces platform-aware, privacy-first smart study notifications and exam countdown reminders for Android/iOS (via Capacitor Local Notifications) and PWA/browsers (via Web Notification API and Service Worker).
+
+### 🌟 Key Capabilities & Guarantees
+
+1. **Deterministic 32-Bit Positive Integer IDs:**
+   - Generates collision-resistant, deterministic 31-bit positive integers (`hashStringTo32BitId`) safe for Android Java `int` and Capacitor Local Notifications requirements (`1 <= id <= 2,147,483,647`).
+   - Derived deterministically from logical keys: `sm2-daily-{syllabusId}-{YYYY-MM-DD}` and `exam-{syllabusId}-{nodeId}-{offsetDays}-{YYYY-MM-DD}`.
+
+2. **Daily Spaced-Repetition Digest:**
+   - Triggers once daily at user-configured local time (default `09:00 AM`).
+   - Dynamically checks if `dueRevisionsCount > 0` across enrolled courses, prompting students to maintain their review streak.
+
+3. **Multi-Tier Exam Countdown Alerts:**
+   - Automatically schedules reminders at **7 days, 3 days, and 1 day** prior to target exam dates set on modules, subjects, or subtopics.
+   - **Local Calendar Date Parsing:** Dates are parsed using local components (`YYYY-MM-DD`), preventing timezone shifts associated with UTC midnight.
+   - **Completed Branch Suppression:** If all enrolled leaves under a node are complete (`remaining_leaves === 0`), countdown alerts are suppressed.
+   - **Elective Exclusion:** Strict adherence to curriculum enrollment (`is_enrolled === false` or `enrollment_status === 'excluded'` nodes are ignored).
+
+4. **Reconciliation & Ownership Tracking:**
+   - Schedules new reminders while canceling obsolete or completed reminders via a dedicated local storage registry (`syllabus_tracker_reminders_registry_v1_{userId}`).
+   - Avoids touching external or system notifications not owned by the tracker.
+
+5. **Multi-Tenant User Isolation:**
+   - Preferences and scheduled alerts are strictly isolated per user account.
+   - On logout or user change, scheduled timers and notifications are automatically cleaned up.
+
+6. **Cross-Platform Delivery:**
+   - **Capacitor Native (Android/iOS):** Background alarms fire even when the device is locked or the app is closed.
+   - **Web / PWA:** Uses Service Worker `showNotification` or Web `Notification` API with in-session timers, accompanied by a clear banner explaining platform background capabilities.
+
+7. **Accessible Settings Modal & UI Integration:**
+   - Header toolbar Bell button with live scheduled count badge (`data-testid="header-reminders-btn"`).
+   - Direct shortcut in `AnalyticsDashboard` adjacent to Spaced Repetition Due Queue.
+   - `RemindersSettingsModal`: accessible dialog with master switch, daily time picker, category toggles, upcoming reminder preview, and "Send Test Alert" button.
+   - Lazy loaded for code splitting, ensuring frontend bundle budget compliance ($\le 512,000$ bytes per chunk).
 
 ---
 

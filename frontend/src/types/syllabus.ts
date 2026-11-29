@@ -1055,4 +1055,44 @@ export interface ClaimLegacyResponse {
   message?: string;
 }
 
+// =========================================================================
+// Phase 18 — Cycle B (ii): Smart Study & Exam Reminder Notifications
+// =========================================================================
+
+export type ReminderCategory = 'sm2_digest' | 'exam_countdown' | 'test';
+
+export type ReminderPlatform = 'native' | 'web';
+
+export type ReminderPermissionStatus = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export interface ReminderPreferences {
+  enabled: boolean;
+  dailyReminderTime: string; // "HH:MM", default "09:00"
+  enableSm2Digest: boolean;
+  enableExamCountdowns: boolean;
+  examLeadDays: number[]; // default [7, 3, 1]
+}
+
+export interface ScheduledReminderItem {
+  id: number; // Deterministic 32-bit positive integer (1 to 2147483647)
+  tag: string; // Unique logical tag e.g. "sm2-daily-{syllabusId}-{date}"
+  category: ReminderCategory;
+  title: string;
+  body: string;
+  triggerAt: string; // ISO 8601 string representation of trigger timestamp
+  syllabusId?: string;
+  syllabusTitle?: string;
+  nodeId?: string;
+  nodeTitle?: string;
+  extra?: Record<string, unknown>;
+}
+
+export interface ReminderSyncResult {
+  scheduledCount: number;
+  cancelledCount: number;
+  activeReminders: ScheduledReminderItem[];
+  platform: ReminderPlatform;
+  timestamp: string;
+}
+
 
