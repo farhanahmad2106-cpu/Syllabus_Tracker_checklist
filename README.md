@@ -7,6 +7,7 @@
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Database](https://img.shields.io/badge/Database-SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Mobile](https://img.shields.io/badge/Mobile-Capacitor%207-119EFF?style=for-the-badge&logo=capacitor&logoColor=white)](https://capacitorjs.com/)
+[![CI Pipeline](https://github.com/farhanahmad2106-cpu/Syllabus_Tracker_checklist/actions/workflows/ci.yml/badge.svg)](https://github.com/farhanahmad2106-cpu/Syllabus_Tracker_checklist/actions/workflows/ci.yml)
 
 **Hierarchical Syllabus Checklist & Progress Tracker** transforms static university syllabus documents into structured, interactive, and trackable academic curricula.
 
@@ -50,6 +51,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 16: AI Exam Question Generator, Smart Daily Study Agenda & Frontend Bundle Optimization](#-phase-16-ai-exam-question-generator-smart-daily-study-agenda--frontend-bundle-optimization)
 - [Phase 17 — Cycle A: Interactive Quiz & Timed Mock Exam Mode, Guided Self-Grading & Offline Synchronization](#-phase-17--cycle-a-interactive-quiz--timed-mock-exam-mode-guided-self-grading--offline-synchronization)
 - [Phase 17 — Cycle B: Multi-Syllabus Master Daily Agenda & Cross-Course Study Planner](#-phase-17--cycle-b-multi-syllabus-master-daily-agenda--cross-course-study-planner)
+- [Phase 17 — Cycle C: Automated GitHub Actions CI/CD & Cross-Platform Build Verification Pipeline](#-phase-17--cycle-c-automated-github-actions-cicd--cross-platform-build-verification-pipeline)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1165,6 +1167,86 @@ npm --prefix frontend test -- src/__tests__/DailyAgendaPanel.test.tsx --run
 
 # Run full frontend production build
 npm --prefix frontend run build
+```
+
+---
+
+## 🚀 Phase 17 — Cycle C: Automated GitHub Actions CI/CD & Cross-Platform Build Verification Pipeline
+
+Phase 17 Cycle C introduces an automated, deterministic GitHub Actions verification pipeline (`.github/workflows/ci.yml`) protecting the project's backend, frontend, and native Android development lifecycle. The pipeline executes automatically on every push to `main`, pull request targeting `main`, and manual dispatch (`workflow_dispatch`).
+
+### 🛡️ Three-Gate Pipeline Architecture
+
+```
+                                 [ Push / Pull Request to main ]
+                                                │
+                       ┌────────────────────────┴────────────────────────┐
+                       ▼                                                 ▼
+             [ Gate A: backend-verify ]                       [ Gate B: frontend-verify ]
+             • Ubuntu Latest · Python 3.12                    • Ubuntu Latest · Node.js 20
+             • pip cache with requirements.txt                • npm cache with package-lock.json
+             • python -m compileall                           • npm run typecheck (strict tsc)
+             • pytest deterministic regression (277 tests)    • vitest run (228 tests across 28 files)
+             • Zero external LLM/API dependencies             • vite build (production bundle)
+                                                              • scripts/check_bundle_budget.py (<= 500 kB)
+                                                              • upload-artifact: frontend-dist
+                                                                                 │
+                                                                                 ▼
+                                                              [ Gate C: android-capacitor-verify ]
+                                                              • Ubuntu Latest · JDK 21 (Temurin)
+                                                              • download-artifact: frontend-dist
+                                                              • npx cap sync android
+                                                              • ./gradlew assembleDebug
+                                                              • verify app-debug.apk output
+                                                              • upload-artifact: android-debug-apk
+```
+
+### 📋 Verification Gates & Enforced Standards
+
+1. **Gate A — Backend Verification (`backend-verify`):**
+   - **Environment:** Ubuntu Latest runner with Python 3.12 and automated pip dependency caching mapped to `backend/requirements.txt`.
+   - **Bytecode Compilation:** Runs `python -m compileall backend/app backend/tests` to catch syntax errors and invalid imports prior to execution.
+   - **Deterministic Pytest Suite:** Executes 277 deterministic tests across API endpoints, data models, encryption/cryptography, calendar export, mock exams, study agenda, and pacing metrics using in-memory SQLite fixtures.
+   - **Integration Isolation:** The slow integration test `backend/tests/test_large_document_integration.py` (which requires an external Ollama daemon running llama3.1:8b) is safely excluded; all remaining deterministic unit, API, and mock suites execute without external network dependencies.
+
+2. **Gate B — Frontend Verification & Bundle Size Budget (`frontend-verify`):**
+   - **Environment:** Ubuntu Latest runner with Node.js 20 and npm cache mapped to `frontend/package-lock.json`.
+   - **Deterministic Installation:** Uses `npm --prefix frontend ci` for reproducible dependency resolution.
+   - **Strict TypeScript Validation:** Runs `npm --prefix frontend run typecheck` (`tsc --noEmit`).
+   - **Vitest Regression Suite:** Executes all 228 frontend tests across 28 test suites in non-watch mode (`npm --prefix frontend test -- --run`).
+   - **Production Vite Compilation:** Generates production web assets via `npm --prefix frontend run build`.
+   - **Bundle Size Budget Enforcement:** A custom deterministic validator (`scripts/check_bundle_budget.py`) verifies that **every** generated `.js`, `.mjs`, and `.cjs` chunk is strictly below **500 kB decimal (512,000 bytes)**.
+   - **Artifact Handoff:** Uploads `frontend/dist/` as artifact `frontend-dist` with a 5-day retention window for downstream native builds.
+
+3. **Gate C — Android Capacitor Build Verification (`android-capacitor-verify`):**
+   - **Execution Dependency:** Strictly gated on `needs: [frontend-verify]` so failed web builds never trigger native compilation.
+   - **Environment:** Ubuntu Latest runner, Node.js 20, Temurin JDK 21 with Gradle caching, and Android SDK (matching `compileSdkVersion 35`, `targetSdkVersion 35`, `minSdkVersion 23`).
+   - **Asset Restoration:** Restores the verified `frontend-dist` artifact directly into `frontend/dist/`.
+   - **Capacitor Sync:** Executes `npx --prefix frontend cap sync android` to reflect web assets into native platform code.
+   - **Native Compilation:** Compiles the debug APK via `./gradlew assembleDebug` in `frontend/android/`.
+   - **Output Verification:** Verifies presence of `frontend/android/app/build/outputs/apk/debug/app-debug.apk` and uploads it as artifact `android-debug-apk`.
+
+### 🔒 Security & Reliability Guarantees
+
+- **Least-Privilege Permissions:** Top-level permissions are strictly locked to `contents: read`.
+- **Zero Secret Exposure:** The pipeline requires no production tokens, database credentials, or AI provider keys; pull request code runs unprivileged.
+- **Concurrency Control:** Automated cancellation of in-flight superseded runs on the same branch/ref (`cancel-in-progress: true`).
+
+### 🧪 Local Pipeline Verification Commands
+
+```powershell
+# 1. Backend Verification
+backend\venv\Scripts\python.exe -m compileall backend/app backend/tests
+backend\venv\Scripts\python.exe -m pytest backend/tests --ignore=backend/tests/test_large_document_integration.py -v
+
+# 2. Frontend Verification & Bundle Budget
+npm --prefix frontend run typecheck
+npm --prefix frontend test -- --run
+npm --prefix frontend run build
+backend\venv\Scripts\python.exe scripts/check_bundle_budget.py frontend/dist --max-bytes 512000
+
+# 3. GitHub Actions Workflow YAML Validation
+backend\venv\Scripts\python.exe -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"
 ```
 
 ---

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "check:budget": "python ../scripts/check_bundle_budget.py dist",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "test": "vitest run",
