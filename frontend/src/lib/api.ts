@@ -10,6 +10,7 @@ import type {
   BackupRestoreResult,
   CalendarExportOptions,
   CalendarFeedTokenResponse,
+  ClaimLegacyResponse,
   DailyStudyAgendaResponse,
   DueRevisionsResponse,
   ExamReadinessAnalyticsResponse,
@@ -17,6 +18,7 @@ import type {
   FlashcardGenerationResponse,
   GeneratePracticeQuestionsRequest,
   GeneratePracticeQuestionsResponse,
+  GoogleAuthResponse,
   GroundedStudyAnswer,
   HealthResponse,
   IngestUrlPayload,
@@ -52,6 +54,7 @@ import type {
   TopicNote,
   TopicResource,
   UploadProgress,
+  UserProfile,
 } from '../types/syllabus';
 import { isNativePlatform } from './nativeBridge';
 
@@ -82,6 +85,77 @@ export function resolveApiBaseUrl(
 }
 
 const API_BASE = resolveApiBaseUrl();
+
+export const AUTH_STORAGE_KEY = 'syllabus_tracker_auth_v1';
+
+let currentAuthToken: string | null = null;
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function getStoredAuthToken(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.access_token || null;
+  } catch {
+    return null;
+  }
+}
+
+// Initialise token on load if in browser environment
+if (typeof window !== 'undefined') {
+  currentAuthToken = getStoredAuthToken();
+}
+
+export function setAuthToken(token: string | null): void {
+  currentAuthToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return currentAuthToken ?? getStoredAuthToken();
+}
+
+export function setOnUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
+const nativeFetch = typeof window !== 'undefined' ? window.fetch.bind(window) : globalThis.fetch;
+
+export async function customFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit
+): Promise<Response> {
+  const token = getAuthToken();
+  const headers = new Headers(init?.headers);
+
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await nativeFetch(input, {
+    ...init,
+    headers,
+  });
+
+  const urlStr =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+      ? input.toString()
+      : (input as Request).url;
+
+  if (response.status === 401 && !urlStr.includes('/api/auth/google')) {
+    if (onUnauthorizedHandler) {
+      onUnauthorizedHandler();
+    }
+  }
+
+  return response;
+}
+
+// Shadow global fetch within this module so all API methods use customFetch
+const fetch = customFetch;
 
 export class ApiError extends Error {
   status: number;
@@ -157,6 +231,27 @@ export async function fetchHealth(): Promise<HealthResponse> {
 export async function fetchConfig(): Promise<AppConfigResponse> {
   const res = await fetch(`${API_BASE}/config`);
   return handleResponse<AppConfigResponse>(res);
+}
+
+export async function googleLogin(idToken: string): Promise<GoogleAuthResponse> {
+  const res = await fetch(`${API_BASE}/auth/google`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id_token: idToken }),
+  });
+  return handleResponse<GoogleAuthResponse>(res);
+}
+
+export async function fetchCurrentUser(): Promise<UserProfile> {
+  const res = await fetch(`${API_BASE}/auth/me`);
+  return handleResponse<UserProfile>(res);
+}
+
+export async function claimLegacySyllabi(): Promise<ClaimLegacyResponse> {
+  const res = await fetch(`${API_BASE}/auth/claim-legacy`, {
+    method: 'POST',
+  });
+  return handleResponse<ClaimLegacyResponse>(res);
 }
 
 export async function fetchSyllabiList(): Promise<SyllabusSummary[]> {

@@ -3,11 +3,12 @@
 import json
 import os
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 from uuid import uuid4
 
-from sqlalchemy import create_engine, event, select, delete, text
+from sqlalchemy import create_engine, event, select, delete, text, func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -35,6 +36,7 @@ from backend.app.models import (
     TargetDeadline,
     TopicNote,
     TopicResource,
+    UserRecord,
 )
 from backend.app.schemas import (
     HierarchicalSyllabus,
@@ -149,6 +151,17 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
             except Exception:
                 pass
 
+            # Phase 18 Cycle B: Multi-User Identity and Syllabus Ownership
+            if "user_id" not in columns:
+                conn.execute(text("ALTER TABLE syllabi ADD COLUMN user_id VARCHAR(64) REFERENCES users(id) ON DELETE SET NULL"))
+                conn.commit()
+
+            try:
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_syllabi_user_id ON syllabi (user_id)"))
+                conn.commit()
+            except Exception:
+                pass
+
             # Ensure target_deadlines table is created if running against existing database
             table_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='target_deadlines'"))
             if not table_check.fetchone():
@@ -256,6 +269,19 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
                 except Exception:
                     pass
 
+            # Phase 18 Cycle B: Ensure users table exists
+            usr_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='users'"))
+            if not usr_check.fetchone():
+                UserRecord.__table__.create(bind=conn, checkfirst=True)
+                conn.commit()
+            else:
+                try:
+                    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+                    conn.commit()
+                except Exception:
+                    pass
+
             # Ensure SQLite FTS5 virtual table exists for local RAG retrieval
             try:
                 conn.execute(
@@ -306,6 +332,94 @@ def get_db_context(session_factory: Optional[sessionmaker] = None) -> Generator[
         session.close()
 
 
+# --- Phase 18 Cycle B: User Identity & Legacy Claiming Helpers ---
+
+current_request_user: ContextVar[Optional[UserRecord]] = ContextVar("current_request_user", default=None)
+
+
+def get_effective_user_id(explicit_user_id: Optional[str] = None) -> Optional[str]:
+    """Return explicit user_id if supplied, otherwise the request-scoped authenticated user ID."""
+    if explicit_user_id is not None:
+        return explicit_user_id
+    u = current_request_user.get()
+    return u.id if u else None
+
+
+def get_user_by_id(session: Session, user_id: str) -> Optional[UserRecord]:
+    """Retrieve user record by local user ID."""
+    return session.scalars(select(UserRecord).where(UserRecord.id == user_id)).first()
+
+
+def get_user_by_google_sub(session: Session, google_sub: str) -> Optional[UserRecord]:
+    """Retrieve user record by Google subject identifier."""
+    return session.scalars(select(UserRecord).where(UserRecord.google_sub == google_sub)).first()
+
+
+def upsert_google_user(
+    session: Session,
+    google_sub: str,
+    email: str,
+    name: str,
+    picture_url: Optional[str] = None,
+) -> UserRecord:
+    """
+    Find or create a user by Google sub identifier.
+    Updates profile details on subsequent logins and updates last_login_at.
+    Preserves local user ID and handles concurrency safely.
+    """
+    now = datetime.now(timezone.utc)
+    user = session.scalars(
+        select(UserRecord).where(UserRecord.google_sub == google_sub)
+    ).first()
+
+    if user:
+        user.email = email
+        user.name = name
+        if picture_url:
+            user.picture_url = picture_url
+        user.last_login_at = now
+        session.flush()
+        return user
+
+    new_id = f"usr_{uuid4().hex[:12]}"
+    user = UserRecord(
+        id=new_id,
+        google_sub=google_sub,
+        email=email,
+        name=name,
+        picture_url=picture_url,
+        created_at=now,
+        last_login_at=now,
+    )
+    session.add(user)
+    session.flush()
+    return user
+
+
+def count_unclaimed_syllabi(session: Session) -> int:
+    """Return the number of unowned legacy syllabi (user_id IS NULL)."""
+    return session.scalar(
+        select(func.count(SyllabusRecord.id)).where(SyllabusRecord.user_id.is_(None))
+    ) or 0
+
+
+def claim_unclaimed_syllabi(session: Session, user_id: str) -> int:
+    """
+    Transactionally associate all unowned legacy syllabi with the given user_id.
+    Never overwrites already-owned records. Returns count of claimed records.
+    """
+    now = datetime.now(timezone.utc)
+    stmt = select(SyllabusRecord).where(SyllabusRecord.user_id.is_(None))
+    records = session.scalars(stmt).all()
+    count = 0
+    for r in records:
+        r.user_id = user_id
+        r.updated_at = now
+        count += 1
+    session.flush()
+    return count
+
+
 # --- Database Repository Helpers ---
 
 def save_syllabus(
@@ -313,8 +427,10 @@ def save_syllabus(
     syllabus: HierarchicalSyllabus,
     warnings: Optional[List[str]] = None,
     content_hash: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> SyllabusRecord:
-    """Persist or update a syllabus record transactionally."""
+    """Persist or update a syllabus record transactionally with user ownership."""
+    eff_user_id = get_effective_user_id(user_id)
     eff_hash = content_hash or syllabus.content_hash
     if not eff_hash:
         import hashlib
@@ -322,17 +438,23 @@ def save_syllabus(
 
     existing = None
     if eff_hash:
-        stmt = select(SyllabusRecord).where(
+        query = select(SyllabusRecord).where(
             SyllabusRecord.content_hash == eff_hash,
             SyllabusRecord.source_filename == syllabus.source_filename,
         )
-        existing = session.scalars(stmt).first()
+        if eff_user_id is not None:
+            query = query.where(SyllabusRecord.user_id == eff_user_id)
+        else:
+            query = query.where(SyllabusRecord.user_id.is_(None))
+        existing = session.scalars(query).first()
 
     if not existing:
-        existing = get_syllabus_record(session, syllabus.id)
+        existing = get_syllabus_record(session, syllabus.id, user_id=eff_user_id)
 
     if existing:
         # Update existing record in-place preserving its completions
+        if eff_user_id is not None and existing.user_id is None:
+            existing.user_id = eff_user_id
         existing.title = syllabus.title
         existing.source_filename = syllabus.source_filename
         existing.source_type = getattr(syllabus, "source_type", "upload") or "upload"
@@ -351,6 +473,7 @@ def save_syllabus(
 
     record = SyllabusRecord(
         id=syllabus.id,
+        user_id=eff_user_id,
         title=syllabus.title,
         source_filename=syllabus.source_filename,
         source_type=getattr(syllabus, "source_type", "upload") or "upload",
@@ -371,22 +494,43 @@ def save_syllabus(
     return record
 
 
-def get_syllabus_record(session: Session, syllabus_id: str) -> Optional[SyllabusRecord]:
-    """Retrieve a syllabus record by ID."""
+def get_syllabus_record(
+    session: Session,
+    syllabus_id: str,
+    user_id: Optional[str] = None,
+) -> Optional[SyllabusRecord]:
+    """Retrieve a syllabus record by ID with optional user ownership check."""
+    eff_user_id = get_effective_user_id(user_id)
     stmt = select(SyllabusRecord).where(SyllabusRecord.id == syllabus_id)
+    if eff_user_id is not None:
+        stmt = stmt.where(SyllabusRecord.user_id == eff_user_id)
     return session.scalars(stmt).first()
 
 
-def get_syllabus_by_hash(session: Session, content_hash: str) -> Optional[SyllabusRecord]:
-    """Retrieve a syllabus record by its content hash."""
+def get_syllabus_by_hash(
+    session: Session,
+    content_hash: str,
+    user_id: Optional[str] = None,
+) -> Optional[SyllabusRecord]:
+    """Retrieve a syllabus record by its content hash with optional user ownership check."""
+    eff_user_id = get_effective_user_id(user_id)
     stmt = select(SyllabusRecord).where(SyllabusRecord.content_hash == content_hash)
+    if eff_user_id is not None:
+        stmt = stmt.where(SyllabusRecord.user_id == eff_user_id)
     return session.scalars(stmt).first()
 
 
-def list_syllabi_summaries(session: Session) -> List[SyllabusSummary]:
-    """List all saved syllabi with their calculated progress totals, deduplicating canonical documents."""
+def list_syllabi_summaries(
+    session: Session,
+    user_id: Optional[str] = None,
+) -> List[SyllabusSummary]:
+    """List all saved syllabi with their calculated progress totals, scoped to user_id if provided."""
+    eff_user_id = get_effective_user_id(user_id)
+    query = select(SyllabusRecord)
+    if eff_user_id is not None:
+        query = query.where(SyllabusRecord.user_id == eff_user_id)
     records = session.scalars(
-        select(SyllabusRecord).order_by(SyllabusRecord.created_at.desc())
+        query.order_by(SyllabusRecord.created_at.desc())
     ).all()
 
     summaries = []
@@ -641,10 +785,10 @@ def update_bulk_completion(
 
 
 def update_syllabus_title(
-    session: Session, syllabus_id: str, new_title: str
+    session: Session, syllabus_id: str, new_title: str, user_id: Optional[str] = None
 ) -> SyllabusRecord:
-    """Update syllabus title in metadata and within hierarchy JSON."""
-    rec = get_syllabus_record(session, syllabus_id)
+    """Update syllabus title in metadata and within hierarchy JSON with user ownership check."""
+    rec = get_syllabus_record(session, syllabus_id, user_id=user_id)
     if not rec:
         raise SyllabusNotFoundError(syllabus_id)
 
@@ -661,9 +805,9 @@ def update_syllabus_title(
     return rec
 
 
-def delete_syllabus(session: Session, syllabus_id: str) -> bool:
-    """Delete a syllabus and its completions/deadlines/notes/resources (via cascade and explicit deletion)."""
-    rec = get_syllabus_record(session, syllabus_id)
+def delete_syllabus(session: Session, syllabus_id: str, user_id: Optional[str] = None) -> bool:
+    """Delete a syllabus and its child entities with user ownership check."""
+    rec = get_syllabus_record(session, syllabus_id, user_id=user_id)
     if not rec:
         raise SyllabusNotFoundError(syllabus_id)
 

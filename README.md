@@ -53,6 +53,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 17 — Cycle B: Multi-Syllabus Master Daily Agenda & Cross-Course Study Planner](#-phase-17--cycle-b-multi-syllabus-master-daily-agenda--cross-course-study-planner)
 - [Phase 17 — Cycle C: Automated GitHub Actions CI/CD & Cross-Platform Build Verification Pipeline](#-phase-17--cycle-c-automated-github-actions-cicd--cross-platform-build-verification-pipeline)
 - [Phase 18 — Cycle A: Automated GitHub Release & Cryptographically Signed Android APK/AAB Pipeline](#-phase-18--cycle-a-automated-github-release--cryptographically-signed-android-apkaab-pipeline)
+- [Phase 18 — Cycle B: Google OAuth 2.0 ID-Token Authentication, Secure Multi-User Syllabus Persistence & Zero-File-Bucket Architecture](#-phase-18--cycle-b-google-oauth-20-id-token-authentication-secure-multi-user-syllabus-persistence--zero-file-bucket-architecture)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1383,7 +1384,109 @@ Get-FileHash -Algorithm SHA256 .\SyllabusTracker-v1.5.0-release.apk
 
 ---
 
-## 🌍 Web URL Syllabus Ingestion
+## 🔐 Phase 18 — Cycle B: Google OAuth 2.0 ID-Token Authentication, Secure Multi-User Syllabus Persistence & Zero-File-Bucket Architecture
+
+Phase 18 Cycle B introduces production-grade user authentication and strict multi-tenant data isolation, allowing students to persist, synchronize, and securely access their curriculum and study history across multiple devices while strictly adhering to the **Zero-File-Bucket Architecture**.
+
+### 🌟 Key Guarantees & Features
+
+1. **Zero-File-Bucket Architecture:**
+   - Ingested syllabus documents (PDF, DOCX, TXT) are parsed in-memory into canonical structured JSON graphs.
+   - Original document files are **never** stored in cloud storage buckets (e.g. S3, GCS) or persistent filesystem directories, minimizing storage cost, attack surface, and data leakage risks.
+
+2. **Google OAuth 2.0 ID-Token Authentication:**
+   - Client applications authenticate with Google Identity Services (`gsi/client`) and submit a signed ID token to `POST /api/auth/google`.
+   - The backend validates signature, issuer (`accounts.google.com`), audience, expiry, subject (`sub`), and verified email status (`email_verified == true`) using official `google-auth` libraries.
+
+3. **Multi-User Data Isolation:**
+   - Users are uniquely identified by immutable `google_sub` stored in the `users` table (`usr_<hash>`).
+   - Every syllabus document (`syllabi`) contains a foreign key `user_id` referencing `users(id)` with `ON DELETE SET NULL`.
+   - Comprehensive multi-tenant isolation ensures User A can never query, modify, delete, or aggregate User B's syllabi, leaf completions, study notes, learning resources, spaced repetition reviews, question banks, or mock exam records.
+
+4. **Session Token Issuance & Verification:**
+   - Successful Google authentication issues a cryptographically signed backend session JWT (HS256, 30 days expiry) signed with `APP_SECRET_KEY`.
+   - Requests provide this token via `Authorization: Bearer <token>`.
+
+5. **Backward Compatibility & Legacy Claiming:**
+   - Pre-existing unowned records (`user_id IS NULL`) remain fully functional in guest/development mode.
+   - Idempotent schema migrations run automatically via `init_db()`.
+   - Authenticated students can claim unowned local records into their Google account via `POST /api/auth/claim-legacy` with one click.
+
+6. **Offline Sync & Outbox Isolation:**
+   - When a user logs out or switches accounts, uncommitted outbox queue items are cleared via `clearAllPendingMutations(userId)` so un-synced offline writes are never replayed against a different account.
+
+---
+
+### ⚙️ Environment Configuration
+
+| Variable | Scope | Description | Default / Example |
+| :--- | :--- | :--- | :--- |
+| `GOOGLE_CLIENT_ID` | Backend | Primary Google OAuth 2.0 Web Client ID | `123456789-xyz.apps.googleusercontent.com` |
+| `GOOGLE_ALLOWED_CLIENT_IDS` | Backend | Comma-separated list of additional client IDs (e.g. Android client ID) | `app.client.id,web.client.id` |
+| `APP_SECRET_KEY` | Backend | High-entropy HMAC secret for backend session JWTs (required in production) | Secure 256-bit passphrase |
+| `AUTH_REQUIRED` | Backend | Whether authentication is strictly enforced on private endpoints | `false` (dev) / `true` (prod) |
+| `ENVIRONMENT` | Backend | Application environment (`development`, `staging`, `production`) | `development` |
+| `VITE_GOOGLE_CLIENT_ID` | Frontend | Google OAuth 2.0 Client ID for web sign-in button | `123456789-xyz.apps.googleusercontent.com` |
+
+---
+
+### 📡 API Endpoints
+
+#### 1. Authenticate with Google
+```http
+POST /api/auth/google
+Content-Type: application/json
+
+{
+  "id_token": "<google_id_token_jwt>"
+}
+```
+**Response (200 OK):**
+```json
+{
+  "access_token": "<session_jwt>",
+  "token_type": "bearer",
+  "user": {
+    "id": "usr_78a1bc92e340",
+    "email": "student@university.edu",
+    "name": "Jane Scholar",
+    "picture_url": "https://lh3.googleusercontent.com/...",
+    "unclaimed_syllabi_count": 1
+  },
+  "unclaimed_syllabi_count": 1
+}
+```
+
+#### 2. Get Current Authenticated Profile
+```http
+GET /api/auth/me
+Authorization: Bearer <session_jwt>
+```
+**Response (200 OK):**
+```json
+{
+  "id": "usr_78a1bc92e340",
+  "email": "student@university.edu",
+  "name": "Jane Scholar",
+  "picture_url": "https://lh3.googleusercontent.com/...",
+  "unclaimed_syllabi_count": 0
+}
+```
+
+#### 3. Claim Legacy Unowned Syllabi
+```http
+POST /api/auth/claim-legacy
+Authorization: Bearer <session_jwt>
+```
+**Response (200 OK):**
+```json
+{
+  "claimed_count": 1,
+  "message": "Successfully claimed 1 legacy syllabus records into your account."
+}
+```
+
+---
 
 The application can ingest supported web-hosted university syllabi.
 

@@ -767,11 +767,45 @@ class MockExamSession(SQLModel, table=True):
     )
 
 
+class UserRecord(Base):
+    """User identity record for authenticated accounts (Phase 18 Cycle B)."""
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+    google_sub: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    picture_url: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    last_login_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    syllabi = relationship(
+        "SyllabusRecord",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
 class SyllabusRecord(Base):
     """Stores the canonical syllabus metadata and serialized hierarchy JSON."""
     __tablename__ = "syllabi"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     source_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     source_type: Mapped[str] = mapped_column(String(32), default="upload", nullable=False)
@@ -798,6 +832,8 @@ class SyllabusRecord(Base):
         onupdate=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
+    user = relationship("UserRecord", back_populates="syllabi")
 
     completions = relationship(
         "LeafCompletionRecord",

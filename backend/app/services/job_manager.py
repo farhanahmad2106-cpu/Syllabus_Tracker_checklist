@@ -40,6 +40,7 @@ TERMINAL_STAGES: Set[str] = {"completed", "failed", "cancelled", "awaiting_enrol
 class JobProgress(BaseModel):
     """Immutable state snapshot for an upload ingestion job."""
     job_id: str
+    user_id: Optional[str] = None
     stage: str = "queued"
     percent: int = Field(default=0, ge=0, le=100)
     message: str = "Waiting for processing."
@@ -77,6 +78,7 @@ class JobManager:
         staging_file_path: Optional[str] = None,
         staging_dir_path: Optional[str] = None,
         initial_message: str = "Upload accepted. Waiting for document processing.",
+        user_id: Optional[str] = None,
     ) -> JobProgress:
         """Register a new ingestion job with initial 'queued' state."""
         with self._lock:
@@ -84,6 +86,7 @@ class JobManager:
             now = time.time()
             job = JobProgress(
                 job_id=job_id,
+                user_id=user_id,
                 stage="queued",
                 percent=0,
                 message=initial_message,

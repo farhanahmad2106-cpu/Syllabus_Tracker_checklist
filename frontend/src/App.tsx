@@ -6,8 +6,10 @@ import {
   Cpu,
   Edit2,
   ExternalLink,
+  FileCheck,
   Globe,
   GraduationCap,
+  LogIn,
   Menu,
   Monitor,
   Moon,
@@ -33,6 +35,8 @@ import { ProgressBar } from './components/ProgressBar';
 import { SyllabusTree } from './components/SyllabusTree';
 import { TopicNotesDrawer } from './components/TopicNotesDrawer';
 import { TopicResourcesModal } from './components/TopicResourcesModal';
+import { GoogleLoginModal } from './components/GoogleLoginModal';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
 // Phase 16 Cycle C: Lazy-loaded secondary components & modal code-splitting
 const AcademicPlanModal = React.lazy(() =>
@@ -127,6 +131,7 @@ export const DashboardApp: React.FC = () => {
     handleFinalizeEnrollment,
   } = useSyllabus();
 
+  const { user, isAuthenticated, unclaimedCount } = useAuth();
   const { theme, resolvedTheme, setTheme } = useTheme();
 
   const {
@@ -139,6 +144,7 @@ export const DashboardApp: React.FC = () => {
     resolveConflict,
     dismissError: dismissSyncError,
   } = useOfflineSync({
+    userId: user?.id,
     onSyncComplete: (syllabusIds) => {
       refreshList();
       if (activeSyllabus && syllabusIds.includes(activeSyllabus.syllabus.id)) {
@@ -146,6 +152,8 @@ export const DashboardApp: React.FC = () => {
       }
     },
   });
+
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState('');
@@ -638,6 +646,40 @@ export const DashboardApp: React.FC = () => {
             <Plus className="w-4 h-4" />
             <span className="hidden sm:inline">Import Syllabus</span>
           </button>
+
+          {/* User Account / Google Sign-In */}
+          <button
+            type="button"
+            data-testid="user-auth-btn"
+            onClick={() => setIsLoginModalOpen(true)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+              isAuthenticated
+                ? 'border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+            }`}
+            title={isAuthenticated ? `Signed in as ${user?.name || user?.email}` : 'Sign in with Google'}
+            aria-label={isAuthenticated ? 'Account Profile' : 'Sign in with Google'}
+          >
+            {isAuthenticated && user?.picture_url ? (
+              <img
+                src={user.picture_url}
+                alt={user.name}
+                className="w-4 h-4 rounded-full border border-blue-400"
+              />
+            ) : isAuthenticated && user ? (
+              <div className="w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center text-[9px] font-bold">
+                {user.name?.charAt(0).toUpperCase() || 'U'}
+              </div>
+            ) : (
+              <LogIn className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {isAuthenticated ? user?.name?.split(' ')[0] || 'Account' : 'Sign In'}
+            </span>
+            {unclaimedCount > 0 && isAuthenticated && (
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+            )}
+          </button>
         </div>
       </header>
 
@@ -652,6 +694,30 @@ export const DashboardApp: React.FC = () => {
         onDismissError={dismissSyncError}
         onResolveConflict={resolveConflict}
       />
+
+      {/* Unclaimed Legacy Syllabi Banner */}
+      {isAuthenticated && unclaimedCount > 0 && (
+        <div
+          role="region"
+          aria-label="Unclaimed syllabi banner"
+          className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-700 dark:text-amber-300 flex items-center justify-between text-xs transition-colors shrink-0"
+        >
+          <div className="flex items-center gap-2">
+            <FileCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>
+              You have <strong>{unclaimedCount}</strong> legacy syllabus document{unclaimedCount > 1 ? 's' : ''} available to claim to your Google account.
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="claim-legacy-banner-btn"
+            onClick={() => setIsLoginModalOpen(true)}
+            className="px-3 py-1 text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white rounded-md shadow-xs transition-colors shrink-0 cursor-pointer"
+          >
+            Claim Now
+          </button>
+        </div>
+      )}
 
       {/* Main Layout Area */}
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
@@ -1307,6 +1373,12 @@ export const DashboardApp: React.FC = () => {
           />
         )}
       </React.Suspense>
+
+      {/* Phase 18 Cycle B: Google OAuth & Account Profile Modal */}
+      <GoogleLoginModal
+        isOpen={isLoginModalOpen}
+        onClose={() => setIsLoginModalOpen(false)}
+      />
     </div>
   );
 };
@@ -1333,24 +1405,26 @@ export const App: React.FC = () => {
     setShareToken(null);
   };
 
-  if (shareToken) {
-    return (
-      <React.Suspense
-        fallback={
-          <div className="min-h-screen flex items-center justify-center text-xs text-[var(--text-muted)]">
-            Loading shared syllabus...
-          </div>
-        }
-      >
-        <SharedSyllabusView
-          token={shareToken}
-          onOpenFullApp={handleOpenFullApp}
-        />
-      </React.Suspense>
-    );
-  }
-
-  return <DashboardApp />;
+  return (
+    <AuthProvider>
+      {shareToken ? (
+        <React.Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-xs text-[var(--text-muted)]">
+              Loading shared syllabus...
+            </div>
+          }
+        >
+          <SharedSyllabusView
+            token={shareToken}
+            onOpenFullApp={handleOpenFullApp}
+          />
+        </React.Suspense>
+      ) : (
+        <DashboardApp />
+      )}
+    </AuthProvider>
+  );
 };
 
 export default App;

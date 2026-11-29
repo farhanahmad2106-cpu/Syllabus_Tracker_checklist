@@ -7,13 +7,17 @@ import App from '../App';
 import * as api from '../lib/api';
 import type { SharedSyllabusSnapshot, ShareLinkStatusResponse, ShareLinkResponse } from '../types/syllabus';
 
-vi.mock('../lib/api', () => ({
-  fetchSharedSyllabus: vi.fn(),
-  getShareLinkStatus: vi.fn(),
-  generateShareLink: vi.fn(),
-  revokeShareLink: vi.fn(),
-  resolveApiBaseUrl: vi.fn(() => '/api'),
-}));
+vi.mock('../lib/api', async () => {
+  const actual = await vi.importActual<typeof import('../lib/api')>('../lib/api');
+  return {
+    ...actual,
+    fetchSharedSyllabus: vi.fn(),
+    getShareLinkStatus: vi.fn(),
+    generateShareLink: vi.fn(),
+    revokeShareLink: vi.fn(),
+    resolveApiBaseUrl: vi.fn(() => '/api'),
+  };
+});
 
 const mockSnapshot: SharedSyllabusSnapshot = {
   title: 'Distributed Systems & Cloud Computing',

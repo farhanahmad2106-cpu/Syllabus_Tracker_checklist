@@ -36,6 +36,7 @@ def ingest_syllabus_document(
     filename: str,
     allow_fallback_extraction: bool = True,
     model_override: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> SyllabusResponse:
     """
     Synchronous ingestion pipeline (preserved for legacy callers and tests):
@@ -70,6 +71,10 @@ def ingest_syllabus_document(
         SyllabusRecord.content_hash == content_hash,
         SyllabusRecord.source_filename == filename,
     )
+    if user_id is not None:
+        stmt = stmt.where(SyllabusRecord.user_id == user_id)
+    else:
+        stmt = stmt.where(SyllabusRecord.user_id.is_(None))
     existing_rec = session.scalars(stmt).first()
     syllabus_id = existing_rec.id if existing_rec else f"syl_{uuid.uuid4().hex[:12]}"
 
@@ -82,7 +87,7 @@ def ingest_syllabus_document(
     canonical_syllabus.content_hash = content_hash
 
     # 4. Save to SQLite within active transaction
-    save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash)
+    save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash, user_id=user_id)
 
     # 5. Compute initial progress
     completed_ids = get_completed_leaf_ids(session, canonical_syllabus.id)
@@ -250,8 +255,11 @@ def process_ingestion_job(
             message="Saving verified syllabus and hierarchy to SQLite.",
         )
 
+        job_meta = job_manager.get(job_id)
+        job_user_id = job_meta.user_id if job_meta else None
+
         with get_db_context() as session:
-            save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash)
+            save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash, user_id=job_user_id)
             completed_ids = get_completed_leaf_ids(session, canonical_syllabus.id)
             prog, node_prog = calculate_syllabus_progress(canonical_syllabus, completed_ids)
 
@@ -503,8 +511,11 @@ def process_web_ingestion_job(
             message="Saving verified syllabus and hierarchy to SQLite.",
         )
 
+        job_meta = job_manager.get(job_id)
+        job_user_id = job_meta.user_id if job_meta else None
+
         with get_db_context() as session:
-            save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash)
+            save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash, user_id=job_user_id)
             completed_ids = get_completed_leaf_ids(session, canonical_syllabus.id)
             prog, node_prog = calculate_syllabus_progress(canonical_syllabus, completed_ids)
 

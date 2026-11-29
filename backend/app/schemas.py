@@ -1883,6 +1883,41 @@ class MasterDailyAgendaResponse(BaseModel):
     per_syllabus_summary: List[PerSyllabusSummary] = Field(default_factory=list)
 
 
+# =============================================================================
+# Phase 18 Cycle B: Authentication & Multi-Tenant User Schemas
+# =============================================================================
+
+class GoogleAuthRequest(BaseModel):
+    """Payload for Google OAuth 2.0 ID Token verification."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+    id_token: str = Field(..., min_length=1, description="Google OAuth 2.0 ID Token")
+
+
+class UserProfileResponse(BaseModel):
+    """User profile data returned upon authentication or profile retrieval."""
+    model_config = ConfigDict(strict=False)
+    id: str
+    email: str
+    name: str
+    picture_url: Optional[str] = None
+    unclaimed_syllabi_count: int = 0
+
+
+class GoogleAuthResponse(BaseModel):
+    """Response returned upon successful Google authentication."""
+    model_config = ConfigDict(strict=False)
+    access_token: str
+    token_type: str = "bearer"
+    user: UserProfileResponse
+    unclaimed_syllabi_count: int = 0
+
+
+class ClaimLegacyResponse(BaseModel):
+    """Response returned after claiming unowned legacy syllabi."""
+    model_config = ConfigDict(strict=False)
+    claimed_count: int = 0
+
+
 
 
 

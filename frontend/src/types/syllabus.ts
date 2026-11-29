@@ -1031,12 +1031,28 @@ export interface MasterDailyAgendaResponse {
   per_syllabus_summary: PerSyllabusSummary[];
 }
 
+// =========================================================================
+// Phase 18 — Cycle B: Google OAuth 2.0 & Multi-User Types
+// =========================================================================
 
+export interface UserProfile {
+  id: string;
+  email: string;
+  name: string;
+  picture_url?: string | null;
+  unclaimed_syllabi_count: number;
+}
 
+export interface GoogleAuthResponse {
+  access_token: string;
+  token_type: string;
+  user: UserProfile;
+  unclaimed_syllabi_count: number;
+}
 
-
-
-
-
+export interface ClaimLegacyResponse {
+  claimed_count: number;
+  message?: string;
+}
 
 

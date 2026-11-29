@@ -24,8 +24,12 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.database import (
+    SessionLocal,
     add_topic_resource,
+    claim_unclaimed_syllabi,
+    count_unclaimed_syllabi,
     create_mock_exam_session,
+    current_request_user,
     create_practice_question,
     delete_practice_question,
     delete_study_flashcard,
@@ -55,6 +59,7 @@ from backend.app.database import (
     get_syllabus_review,
     get_target_deadline,
     get_target_deadlines,
+    get_user_by_id,
     get_topic_note,
     get_topic_resources,
     get_subject_academic_plan,
@@ -72,10 +77,19 @@ from backend.app.database import (
     update_leaf_completion,
     update_practice_question,
     update_syllabus_title,
+    upsert_google_user,
     upsert_subject_academic_plan,
     upsert_target_deadline,
     upsert_topic_note,
     validate_practice_question_node,
+)
+from backend.app.models import SyllabusRecord, UserRecord
+from backend.app.services.auth_service import (
+    create_session_jwt,
+    decode_session_jwt,
+    get_current_user,
+    get_current_user_optional,
+    verify_google_id_token,
 )
 from backend.app.exceptions import (
     DocumentParserError,
@@ -112,6 +126,7 @@ from backend.app.schemas import (
     BackupRestoreResult,
     BulkToggleRequest,
     CalendarFeedTokenResponse,
+    ClaimLegacyResponse,
     DailyStudyAgendaResponse,
     DueRevisionItem,
     DueRevisionsResponse,
@@ -123,6 +138,8 @@ from backend.app.schemas import (
     FlashcardGenerationResponse,
     GeneratePracticeQuestionsRequest,
     GeneratePracticeQuestionsResponse,
+    GoogleAuthRequest,
+    GoogleAuthResponse,
     GroundedStudyAnswer,
     HierarchicalSyllabus,
     IngestUrlRequest,
@@ -182,6 +199,7 @@ from backend.app.schemas import (
     SyllabusRenameRequest,
     SyllabusResponse,
     SyllabusSummary,
+    UserProfileResponse,
 )
 from backend.app.models import PracticeQuestion
 from backend.app.parser import validate_file_metadata
@@ -274,6 +292,74 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+PUBLIC_PATH_PREFIXES = (
+    "/health",
+    "/api/health",
+    "/ready",
+    "/api/ready",
+    "/api/config",
+    "/api/auth/google",
+    "/api/calendar/feed/",
+    "/api/shared/",
+)
+
+
+@app.middleware("http")
+async def auth_context_middleware(request: Request, call_next):
+    token = None
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.strip():
+        parts = auth_header.strip().split()
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            try:
+                payload = decode_session_jwt(parts[1])
+                user_id = payload.get("sub")
+                if user_id:
+                    db_factory = app.dependency_overrides.get(get_db, get_db)
+                    db_gen = db_factory()
+                    try:
+                        db_session = next(db_gen)
+                        user = get_user_by_id(db_session, user_id)
+                        if user:
+                            token = current_request_user.set(user)
+                        else:
+                            return JSONResponse(
+                                status_code=status.HTTP_401_UNAUTHORIZED,
+                                content={"detail": "User account associated with this session no longer exists."},
+                            )
+                    finally:
+                        try:
+                            next(db_gen)
+                        except (StopIteration, Exception):
+                            pass
+            except HTTPException as exc:
+                return JSONResponse(
+                    status_code=exc.status_code,
+                    content={"detail": exc.detail},
+                )
+            except Exception:
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "Invalid or expired session token."},
+                )
+
+    # In production or when AUTH_REQUIRED is True, protect all private API routes
+    if (settings.AUTH_REQUIRED or settings.ENVIRONMENT.lower() == "production") and current_request_user.get() is None:
+        path = request.url.path
+        is_public = any(path == p or path.startswith(p) for p in PUBLIC_PATH_PREFIXES)
+        if not is_public and path.startswith("/api/"):
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"detail": "Authentication required. Please provide a valid Bearer token."},
+            )
+
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        if token is not None:
+            current_request_user.reset(token)
 
 
 # --- Exception Handlers ---
@@ -446,16 +532,108 @@ def get_app_config() -> AppConfigResponse:
             "dual_provider_extraction": True,
             "elective_onboarding": True,
             "web_scraping": True,
+            "google_auth": bool(settings.GOOGLE_CLIENT_ID or settings.google_allowed_client_ids_list),
         },
         app_version="2.0.0",
         schema_version=2,
     )
 
 
+def get_verified_syllabus(
+    syllabus_id: str,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+) -> SyllabusRecord:
+    """Resolve and verify syllabus existence and authenticated user ownership."""
+    user_id = current_user.id if current_user else None
+    rec = get_syllabus_record(session, syllabus_id, user_id=user_id)
+    if not rec:
+        if not user_id and not settings.AUTH_REQUIRED:
+            rec = get_syllabus_record(session, syllabus_id)
+        if not rec:
+            raise SyllabusNotFoundError(syllabus_id)
+        if rec.user_id is not None and (not current_user or current_user.id != rec.user_id):
+            raise SyllabusNotFoundError(syllabus_id)
+    return rec
+
+
+# =============================================================================
+# Phase 18 Cycle B: Authentication REST Endpoints
+# =============================================================================
+
+@app.post("/api/auth/google", response_model=GoogleAuthResponse)
+def auth_google_endpoint(
+    payload: GoogleAuthRequest,
+    session: Session = Depends(get_db),
+):
+    """
+    Authenticate via Google OAuth 2.0 ID Token.
+    Verifies signature and claims, upserts local user record, and issues backend session JWT.
+    """
+    id_info = verify_google_id_token(payload.id_token)
+    user = upsert_google_user(
+        session=session,
+        google_sub=id_info["google_sub"],
+        email=id_info["email"],
+        name=id_info["name"],
+        picture_url=id_info.get("picture_url"),
+    )
+    token = create_session_jwt(user)
+    unclaimed = count_unclaimed_syllabi(session)
+    session.commit()
+
+    return GoogleAuthResponse(
+        access_token=token,
+        token_type="bearer",
+        user=UserProfileResponse(
+            id=user.id,
+            email=user.email,
+            name=user.name,
+            picture_url=user.picture_url,
+            unclaimed_syllabi_count=unclaimed,
+        ),
+        unclaimed_syllabi_count=unclaimed,
+    )
+
+
+@app.get("/api/auth/me", response_model=UserProfileResponse)
+def get_auth_me_endpoint(
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """Retrieve profile and unclaimed legacy syllabi count for currently authenticated user."""
+    unclaimed = count_unclaimed_syllabi(session)
+    return UserProfileResponse(
+        id=current_user.id,
+        email=current_user.email,
+        name=current_user.name,
+        picture_url=current_user.picture_url,
+        unclaimed_syllabi_count=unclaimed,
+    )
+
+
+@app.post("/api/auth/claim-legacy", response_model=ClaimLegacyResponse)
+def claim_legacy_syllabi_endpoint(
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """
+    Transactionally associate all unowned legacy syllabi with the authenticated user account.
+    Never overwrites already-owned syllabi. Idempotent.
+    """
+    claimed = claim_unclaimed_syllabi(session, current_user.id)
+    session.commit()
+    return ClaimLegacyResponse(claimed_count=claimed)
+
+
 @app.get("/api/syllabi", response_model=List[SyllabusSummary])
-def list_syllabi(session: Session = Depends(get_db)):
-    """List all saved syllabi with progress totals."""
-    return list_syllabi_summaries(session)
+def list_syllabi(
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """List all saved syllabi with progress totals, scoped to authenticated user."""
+    user_id = current_user.id if current_user else None
+    return list_syllabi_summaries(session, user_id=user_id)
 
 
 upload_semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_PARSING_JOBS)
@@ -465,6 +643,7 @@ upload_semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_PARSING_JOBS)
 async def upload_syllabus(
     file: UploadFile = File(...),
     sync: bool = False,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
     session: Session = Depends(get_db),
 ):
     """
@@ -500,6 +679,7 @@ async def upload_syllabus(
                         file_bytes=content,
                         filename=file.filename,
                         allow_fallback_extraction=True,
+                        user_id=current_user.id if current_user else None,
                     ),
                     timeout=timeout_seconds,
                 )
@@ -572,6 +752,7 @@ async def upload_syllabus(
         staging_file_path=staged_path,
         staging_dir_path=temp_dir,
         initial_message=f"Upload of '{file.filename}' accepted. Queued for processing.",
+        user_id=current_user.id if current_user else None,
     )
 
     # Schedule background worker
@@ -598,13 +779,17 @@ async def upload_syllabus(
 
 
 @app.get("/api/upload/progress/{job_id}")
-async def stream_upload_progress(job_id: str, request: Request):
+async def stream_upload_progress(
+    job_id: str,
+    request: Request,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+):
     """
     Server-Sent Events (SSE) endpoint emitting real-time progress updates for an ingestion job.
     If requested with Accept: application/json without text/event-stream, returns the JSON progress snapshot.
     """
     job = job_manager.get(job_id)
-    if not job:
+    if not job or (job.user_id is not None and (not current_user or current_user.id != job.user_id)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Upload job '{job_id}' not found.",
@@ -679,10 +864,13 @@ async def stream_upload_progress(job_id: str, request: Request):
 
 
 @app.get("/api/upload/jobs/{job_id}", response_model=JobProgressResponse)
-def get_upload_job_status(job_id: str):
+def get_upload_job_status(
+    job_id: str,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+):
     """Polling fallback endpoint returning current job progress snapshot."""
     job = job_manager.get(job_id)
-    if not job:
+    if not job or (job.user_id is not None and (not current_user or current_user.id != job.user_id)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Upload job '{job_id}' not found.",
@@ -699,10 +887,13 @@ def get_upload_job_status(job_id: str):
 
 
 @app.post("/api/upload/jobs/{job_id}/cancel")
-def cancel_upload_job(job_id: str):
+def cancel_upload_job(
+    job_id: str,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+):
     """Explicitly request cancellation for an in-progress upload job."""
     job = job_manager.get(job_id)
-    if not job:
+    if not job or (job.user_id is not None and (not current_user or current_user.id != job.user_id)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Upload job '{job_id}' not found.",
@@ -789,7 +980,10 @@ async def preview_scrape_url(payload: IngestUrlRequest):
 
 
 @app.post("/api/scrape/ingest", status_code=status.HTTP_202_ACCEPTED, response_model=StartUploadResponse)
-async def ingest_scrape_url(payload: IngestUrlRequest):
+async def ingest_scrape_url(
+    payload: IngestUrlRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+):
     """
     Asynchronous web ingestion endpoint:
     - Re-validates URL syntax and SSRF policies.
@@ -810,6 +1004,7 @@ async def ingest_scrape_url(payload: IngestUrlRequest):
     display_title = payload.custom_title or payload.url
     job = job_manager.create_job(
         initial_message=f"Web syllabus ingestion accepted for '{display_title}'. Queued for processing.",
+        user_id=current_user.id if current_user else None,
     )
 
     async def _run_web_worker():

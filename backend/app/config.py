@@ -64,6 +64,36 @@ class Settings(BaseSettings):
     # Public base URL for external calendar feeds (falls back to request.base_url)
     PUBLIC_BASE_URL: Optional[str] = None
 
+    # Environment and Authentication Settings (Phase 18 Cycle B)
+    ENVIRONMENT: str = "development"
+    AUTH_REQUIRED: bool = False
+    GOOGLE_CLIENT_ID: Optional[str] = None
+    GOOGLE_ALLOWED_CLIENT_IDS: Optional[str] = None
+    APP_SECRET_KEY: Optional[str] = None
+
+    @property
+    def effective_app_secret_key(self) -> str:
+        """Return the effective secret key, failing fast in production if missing."""
+        if self.APP_SECRET_KEY and self.APP_SECRET_KEY.strip():
+            return self.APP_SECRET_KEY.strip()
+        if self.ENVIRONMENT.lower() == "production":
+            raise ValueError("APP_SECRET_KEY must be configured in production environment.")
+        return "dev_secret_key_syllabus_tracker_change_in_production_32b"
+
+    @property
+    def google_allowed_client_ids_list(self) -> List[str]:
+        """Return unique list of allowed Google OAuth Client IDs."""
+        ids: List[str] = []
+        if self.GOOGLE_CLIENT_ID and self.GOOGLE_CLIENT_ID.strip():
+            ids.append(self.GOOGLE_CLIENT_ID.strip())
+        if self.GOOGLE_ALLOWED_CLIENT_IDS:
+            val = str(self.GOOGLE_ALLOWED_CLIENT_IDS).strip()
+            for cid in val.split(","):
+                c = cid.strip()
+                if c and c not in ids:
+                    ids.append(c)
+        return ids
+
     @property
     def cors_origins_list(self) -> List[str]:
         """Return CORS origins as a list of strings, splitting comma-separated entries and stripping whitespace.

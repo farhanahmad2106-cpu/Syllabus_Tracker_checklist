@@ -361,6 +361,7 @@ def compute_master_daily_agenda(
     daily_target_minutes: int = 90,
     syllabus_ids: Optional[List[str]] = None,
     target_date_override: Optional[date] = None,
+    user_id: Optional[str] = None,
 ) -> MasterDailyAgendaResponse:
     """
     Compute a deterministic, cross-syllabus master daily study agenda.
@@ -382,8 +383,11 @@ def compute_master_daily_agenda(
     today = target_date_override or datetime.now(timezone.utc).date()
 
     # Query all active syllabi
+    query = select(SyllabusRecord)
+    if user_id is not None:
+        query = query.where(SyllabusRecord.user_id == user_id)
     records = session.scalars(
-        select(SyllabusRecord).order_by(SyllabusRecord.created_at.desc())
+        query.order_by(SyllabusRecord.created_at.desc())
     ).all()
 
     syl_map: Dict[str, SyllabusRecord] = {}
