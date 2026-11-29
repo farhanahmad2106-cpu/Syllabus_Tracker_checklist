@@ -1817,6 +1817,73 @@ class MockExamHistoryResponse(BaseModel):
     attempts: List[MockExamAttemptResponse]
 
 
+# =========================================================================
+# Phase 17 — Cycle B: Multi-Syllabus Master Daily Agenda Schemas
+# =========================================================================
+
+class MasterAgendaTaskItem(BaseModel):
+    """An individual actionable study task recommended across all active syllabi."""
+    model_config = ConfigDict(strict=False)
+
+    syllabus_id: str
+    syllabus_title: str
+    node_id: str
+    node_type: Literal["module", "subtopic"]
+    node_title: str
+    breadcrumb: str
+    priority: Literal["urgent_deadline", "sm2_due", "low_mock_exam", "weak_question"]
+    priority_rank: int
+    estimated_minutes: int = 25
+    allocated_minutes: int = 0
+    is_scheduled: bool = False
+    allocation_order: Optional[int] = None
+    task_reasons: List[str] = Field(default_factory=list)
+    due_date: Optional[str] = None
+    next_review_date: Optional[str] = None
+    latest_exam_score: Optional[float] = None
+    latest_exam_attempt_at: Optional[str] = None
+    qualifying_question_count: Optional[int] = None
+    title: str
+    description: str
+
+
+class PerSyllabusSummary(BaseModel):
+    """Aggregated agenda metrics for a single syllabus in the master plan."""
+    model_config = ConfigDict(strict=False)
+
+    syllabus_id: str
+    syllabus_title: str
+    pending_items: int = 0
+    scheduled_items: int = 0
+    allocated_minutes: int = 0
+    urgent_deadline_count: int = 0
+    due_revision_count: int = 0
+    low_exam_count: int = 0
+    weak_question_count: int = 0
+
+
+class MasterDailyAgendaResponse(BaseModel):
+    """Deterministic multi-syllabus master daily agenda respecting a target study budget."""
+    model_config = ConfigDict(strict=False)
+
+    date: str
+    daily_target_minutes: int
+    allocated_minutes: int
+    total_pending_items: int
+    scheduled_items_count: int
+    unscheduled_items_count: int
+    syllabi_count: int
+    syllabi_evaluated: int
+    syllabi_with_tasks: int
+    urgent_deadline_count: int
+    due_revision_count: int
+    low_exam_count: int
+    weak_question_count: int
+    items: List[MasterAgendaTaskItem] = Field(default_factory=list)
+    per_syllabus_summary: List[PerSyllabusSummary] = Field(default_factory=list)
+
+
+
 
 
 

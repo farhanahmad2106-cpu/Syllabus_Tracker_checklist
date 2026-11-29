@@ -66,7 +66,14 @@ interface AnalyticsDashboardProps {
   academicPlanProp?: AcademicPlanResponse | null;
   onOpenFlashcards?: (leafId: string, leafTitle: string) => void;
   onNavigateToNode?: (nodeId: string) => void;
-  onStartFocus?: (nodeId: string, nodeTitle: string, estimatedMinutes: number) => void;
+  onStartFocus?: (
+    nodeId: string,
+    nodeTitle: string,
+    estimatedMinutes: number,
+    syllabusId?: string
+  ) => void;
+  syllabiList?: Array<{ id: string; title: string }>;
+  onNavigateToCrossSyllabusNode?: (syllabusId: string, nodeId: string) => void;
 }
 
 
@@ -85,6 +92,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   onOpenFlashcards,
   onNavigateToNode,
   onStartFocus,
+  syllabiList,
+  onNavigateToCrossSyllabusNode,
 }) => {
   const [dashboardTab, setDashboardTab] = useState<'overview' | 'map'>('overview');
   const [analytics, setAnalytics] = useState<SyllabusAnalytics | null>(null);
@@ -487,11 +496,13 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         )
       ) : (
         <>
-          {/* Phase 16: Daily Study Agenda Panel */}
+          {/* Phase 16 & Phase 17: Daily & Master Study Agenda Panel */}
           <DailyAgendaPanel
             syllabusId={syllabusId}
+            syllabiList={syllabiList}
             onStartFocus={onStartFocus}
             onNavigateToNode={onNavigateToNode}
+            onNavigateToCrossSyllabusNode={onNavigateToCrossSyllabusNode}
           />
 
           {/* Section 1: KPI Summary Cards (6 Cards Grid) */}

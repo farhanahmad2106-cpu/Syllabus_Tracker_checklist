@@ -972,6 +972,66 @@ export interface MockExamHistoryResponse {
   attempts: MockExamAttempt[];
 }
 
+// ===========================================================================
+// Phase 17 — Cycle B: Multi-Syllabus Master Daily Agenda Types
+// ===========================================================================
+
+export type MasterAgendaPriority = 'urgent_deadline' | 'sm2_due' | 'low_mock_exam' | 'weak_question';
+
+export interface MasterAgendaTaskItem {
+  syllabus_id: string;
+  syllabus_title: string;
+  node_id: string;
+  node_type: 'module' | 'subtopic';
+  node_title: string;
+  breadcrumb: string;
+  priority: MasterAgendaPriority;
+  priority_rank: number;
+  estimated_minutes: number;
+  allocated_minutes: number;
+  is_scheduled: boolean;
+  allocation_order?: number | null;
+  task_reasons: string[];
+  due_date?: string | null;
+  next_review_date?: string | null;
+  latest_exam_score?: number | null;
+  latest_exam_attempt_at?: string | null;
+  qualifying_question_count?: number | null;
+  title: string;
+  description: string;
+}
+
+export interface PerSyllabusSummary {
+  syllabus_id: string;
+  syllabus_title: string;
+  pending_items: number;
+  scheduled_items: number;
+  allocated_minutes: number;
+  urgent_deadline_count: number;
+  due_revision_count: number;
+  low_exam_count: number;
+  weak_question_count: number;
+}
+
+export interface MasterDailyAgendaResponse {
+  date: string;
+  daily_target_minutes: number;
+  allocated_minutes: number;
+  total_pending_items: number;
+  scheduled_items_count: number;
+  unscheduled_items_count: number;
+  syllabi_count: number;
+  syllabi_evaluated: number;
+  syllabi_with_tasks: number;
+  urgent_deadline_count: number;
+  due_revision_count: number;
+  low_exam_count: number;
+  weak_question_count: number;
+  items: MasterAgendaTaskItem[];
+  per_syllabus_summary: PerSyllabusSummary[];
+}
+
+
 
 
 

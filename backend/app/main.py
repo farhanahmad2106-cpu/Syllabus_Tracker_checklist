@@ -128,6 +128,7 @@ from backend.app.schemas import (
     IngestUrlRequest,
     JobProgressResponse,
     LeafToggleRequest,
+    MasterDailyAgendaResponse,
     MockExamAnswerSaveRequest,
     MockExamAttemptResponse,
     MockExamHistoryResponse,
@@ -193,7 +194,10 @@ from backend.app.services.study_assistant import (
     generate_topic_flashcards,
 )
 from backend.app.services.question_generator import generate_grounded_practice_questions
-from backend.app.services.study_agenda import compute_daily_study_agenda
+from backend.app.services.study_agenda import (
+    compute_daily_study_agenda,
+    compute_master_daily_agenda,
+)
 
 from backend.app.services.analytics import (
     compute_syllabus_analytics,
@@ -2795,6 +2799,33 @@ def generate_practice_questions_endpoint(
         ],
         generation_mode=mode,
         warnings=warnings,
+    )
+
+
+@app.get(
+    "/api/agenda/master",
+    response_model=MasterDailyAgendaResponse,
+)
+def get_master_daily_agenda_endpoint(
+    daily_minutes: int = Query(default=90, ge=30, le=360),
+    syllabus_ids: Optional[str] = Query(default=None),
+    session: Session = Depends(get_db),
+):
+    """
+    Compute a deterministic, prioritized multi-syllabus master daily study agenda.
+    Aggregates urgent deadlines (P1), due SM-2 reviews (P2), recent low mock exam scores (P3),
+    and weak practice questions (P4) across all active syllabi into 25m Pomodoro focus blocks.
+    """
+    s_ids: Optional[List[str]] = None
+    if syllabus_ids is not None:
+        parts = [s.strip() for s in syllabus_ids.split(",") if s.strip()]
+        if parts:
+            s_ids = parts
+
+    return compute_master_daily_agenda(
+        session=session,
+        daily_target_minutes=daily_minutes,
+        syllabus_ids=s_ids,
     )
 
 

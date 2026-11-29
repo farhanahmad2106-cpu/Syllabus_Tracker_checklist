@@ -49,6 +49,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 15 — Cycle A: Pomodoro Focus Timer & Study Session Analytics](#-phase-15--cycle-a-pomodoro-focus-timer--study-session-analytics)
 - [Phase 16: AI Exam Question Generator, Smart Daily Study Agenda & Frontend Bundle Optimization](#-phase-16-ai-exam-question-generator-smart-daily-study-agenda--frontend-bundle-optimization)
 - [Phase 17 — Cycle A: Interactive Quiz & Timed Mock Exam Mode, Guided Self-Grading & Offline Synchronization](#-phase-17--cycle-a-interactive-quiz--timed-mock-exam-mode-guided-self-grading--offline-synchronization)
+- [Phase 17 — Cycle B: Multi-Syllabus Master Daily Agenda & Cross-Course Study Planner](#-phase-17--cycle-b-multi-syllabus-master-daily-agenda--cross-course-study-planner)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1075,6 +1076,94 @@ backend\venv\Scripts\python.exe -m pytest backend/tests/test_mock_exams.py -v
 npm --prefix frontend test -- src/__tests__/MockExamModal.test.tsx src/__tests__/AnalyticsDashboard.test.tsx --run
 
 # Run frontend production build
+npm --prefix frontend run build
+```
+
+---
+
+## 🗓️ Phase 17 — Cycle B: Multi-Syllabus Master Daily Agenda & Cross-Course Study Planner
+
+Phase 17 Cycle B unifies daily academic priorities across all active, enrolled syllabi into one deterministic, actionable, and enrollment-aware study agenda. Students managing concurrent degree courses, multi-subject curricula, or cross-disciplinary academic tracks can plan their daily study budget without switching between disconnected syllabi.
+
+### 🧭 Cross-Course Unified Architecture
+
+```
+[ Active Syllabi Pool ]
+       │
+       ▼
+[ Enrollment Filter ] ──► (Excludes Unenrolled Electives & Descendant Nodes)
+       │
+       ▼
+[ Candidate Discovery Across 4 Strict Priority Tiers ]
+  ├── P1: Urgent & Overdue Target Deadlines (days_remaining <= 7)
+  ├── P2: Due SM-2 Spaced-Repetition Reviews (next_review_date <= today)
+  ├── P3: Recent Low Mock Exam Scores (latest attempt < 70.0%)
+  └── P4: Practice Weak Spots & Unattempted Questions (needs_practice / unattempted)
+       │
+       ▼
+[ Composite Key Deduplication (syllabus_id, node_id) ]
+  • Elevates candidate to highest qualifying priority tier
+  • Preserves all reasons in canonical task_reasons list
+       │
+       ▼
+[ Deterministic Sorting & Budget Allocation (25m Pomodoro Blocks) ]
+  • Allocates complete 25m blocks up to daily_target_minutes (30-360m)
+  • Preserves all unscheduled candidate tasks with allocated_minutes = 0
+       │
+       ▼
+[ Execution & Deep Navigation ]
+  ├── 1-Click Pomodoro Focus Session (passes target syllabusId to timer)
+  └── 1-Click Topic Jump (switches active syllabus, expands tree, highlights node)
+```
+
+### 🎯 Key Engineering Capabilities
+
+1. **Deterministic 4-Tier Multi-Syllabus Prioritization:**
+   - **P1 (`urgent_deadline`):** Target deadlines that are overdue or due within 7 days ($\le 7\text{d}$). Mapped to incomplete enrolled leaves under target subjects or semesters.
+   - **P2 (`sm2_due`):** Enrolled leaf nodes with SM-2 spaced repetition cards due on or before today (`next_review_date <= today`).
+   - **P3 (`low_mock_exam`):** Enrolled Tier-4 Modules or Tier-5 Subtopics where the **latest** relevant mock exam attempt scored strictly $< 70.0\%$. Scores of exactly $70.0\%$ do not qualify. Later attempts $\ge 70.0\%$ override and clear earlier low scores.
+   - **P4 (`weak_question`):** Question-bank topics with unattempted questions or questions flagged as `needs_practice`.
+2. **Deduplication by Composite Key `(syllabus_id, node_id)`:**
+   - Multiple independent triggers for the same topic across queues (e.g. urgent deadline AND low mock exam score) are consolidated into a single actionable task.
+   - Elevated to the highest qualifying priority rank ($1 \to 2 \to 3 \to 4$) while all reasons are preserved in `task_reasons` (`["urgent_deadline", "low_mock_exam"]`).
+3. **Daily Study Budget Allocation (25m Focus Blocks):**
+   - Configurable budget between 30 and 360 minutes (default 90m).
+   - Only complete 25-minute Pomodoro blocks are scheduled ($\lfloor \text{budget} / 25 \rfloor$). For example, a 90m target allocates exactly 3 blocks = 75m, leaving 15m unallocated remainder.
+   - Unscheduled candidate tasks remain visible in the agenda with `is_scheduled = false` and `allocated_minutes = 0`.
+4. **Cross-Syllabus Navigation & Pomodoro Focus Launch:**
+   - **Jump to Topic:** Automatically switches the active syllabus if needed, navigates to the Curriculum Tree tab, expands all ancestor branches, and scrolls to the highlighted node.
+   - **Focus Session:** Direct launch of a 25m Pomodoro focus session referencing the topic and its parent syllabus ID.
+5. **Per-Syllabus Distribution Summary:**
+   - Real-time breakdown of candidate tasks, scheduled blocks, allocated minutes, and tier counts per active course.
+
+### 📐 Academic & Structural Invariants
+
+- **Five-Tier Canonical Hierarchy:** Preserves Year $\to$ Semester $\to$ Subject $\to$ Module $\to$ Subtopic without alteration.
+- **Leaf-Only Completion Isolation:** Preserves `UNIQUE(syllabus_id, leaf_id)` and uniform leaf weighting ($w = 1$). Aggregation is strictly read-only and causes zero completion mutation.
+- **Strict Elective Exclusion:** Unenrolled elective subjects and their descendant modules/topics are completely excluded from all candidate pools, counts, and summaries.
+
+### 🔌 API Endpoints
+
+| Method | Endpoint | Description | Query Parameters |
+|---|---|---|---|
+| `GET` | `/api/agenda/master` | Returns cross-syllabus master study agenda | `daily_minutes` (30–360, default 90), `syllabus_ids` (optional comma-separated IDs) |
+| `GET` | `/api/syllabus/{syllabus_id}/agenda` | Returns single-syllabus study agenda | `daily_minutes` (30–360, default 90) |
+
+### 🧪 Verification & Audit Results
+
+- **Backend Pytest Suite:** `277/277 passed` (Full standard suite: 25.96s; `backend/tests/test_master_agenda.py` 7/7 passed in 0.90s).
+- **Frontend Vitest Suite:** `228/228 passed` across 28 test files (`src/__tests__/DailyAgendaPanel.test.tsx` 4/4 passed).
+- **TypeScript Typecheck:** `tsc -b` and `tsc --noEmit` exited with code 0 (zero errors).
+- **Frontend Production Build:** Successful build in 1.84s. Main bundle 275.07 kB; all code-split chunks $< 70\text{ kB}$. Zero chunks $> 500\text{ kB}$.
+
+```powershell
+# Run backend master agenda test suite
+backend\venv\Scripts\python.exe -m pytest backend/tests/test_master_agenda.py -v
+
+# Run frontend agenda test suite
+npm --prefix frontend test -- src/__tests__/DailyAgendaPanel.test.tsx --run
+
+# Run full frontend production build
 npm --prefix frontend run build
 ```
 

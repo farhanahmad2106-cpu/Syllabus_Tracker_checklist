@@ -20,6 +20,7 @@ import type {
   GroundedStudyAnswer,
   HealthResponse,
   IngestUrlPayload,
+  MasterDailyAgendaResponse,
   MockExamHistoryResponse,
   MockExamSession,
   MockExamSubmitRequest,
@@ -1227,6 +1228,23 @@ export async function fetchDailyStudyAgenda(
     }
   );
   return handleResponse<DailyStudyAgendaResponse>(res);
+}
+
+export async function fetchMasterDailyAgenda(
+  dailyMinutes: number = 90,
+  syllabusIds?: string[],
+  signal?: AbortSignal
+): Promise<MasterDailyAgendaResponse> {
+  const params = new URLSearchParams();
+  params.set('daily_minutes', String(dailyMinutes));
+  if (syllabusIds && syllabusIds.length > 0) {
+    params.set('syllabus_ids', syllabusIds.join(','));
+  }
+  const res = await fetch(`${API_BASE}/agenda/master?${params.toString()}`, {
+    method: 'GET',
+    signal,
+  });
+  return handleResponse<MasterDailyAgendaResponse>(res);
 }
 
 // ===========================================================================

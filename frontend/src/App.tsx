@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   BarChart2,
   BookOpen,
@@ -418,8 +418,20 @@ export const DashboardApp: React.FC = () => {
   };
 
   const handleDeepNavigate = (nodeId: string) => {
+    setActiveWorkspaceTab('tree');
     setTargetNavNodeId(nodeId);
   };
+
+  const handleCrossSyllabusNavigate = useCallback(
+    (targetSyllabusId: string, nodeId: string) => {
+      if (activeSyllabus?.syllabus.id !== targetSyllabusId) {
+        selectSyllabus(targetSyllabusId);
+      }
+      setActiveWorkspaceTab('tree');
+      setTargetNavNodeId(nodeId);
+    },
+    [activeSyllabus, selectSyllabus]
+  );
 
   return (
     <div className="h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col font-sans overflow-hidden transition-colors duration-200">
@@ -1041,8 +1053,14 @@ export const DashboardApp: React.FC = () => {
                     onOpenAcademicPlan={handleOpenAcademicPlan}
                     onOpenFlashcards={(leafId, leafTitle) => setActiveFlashcardLeaf({ leafId, leafTitle })}
                     onNavigateToNode={handleDeepNavigate}
-                    onStartFocus={(nodeId, nodeTitle) => {
-                      pomodoroTimer.start(nodeId, nodeTitle, activeSyllabus?.syllabus.id);
+                    syllabiList={uniqueSyllabi.map((s) => ({ id: s.id, title: s.title }))}
+                    onNavigateToCrossSyllabusNode={handleCrossSyllabusNavigate}
+                    onStartFocus={(nodeId, nodeTitle, _estMins, targetSyllabusId) => {
+                      pomodoroTimer.start(
+                        nodeId,
+                        nodeTitle,
+                        targetSyllabusId || activeSyllabus?.syllabus.id
+                      );
                     }}
                   />
                 </React.Suspense>

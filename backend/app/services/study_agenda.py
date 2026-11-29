@@ -25,12 +25,21 @@ from backend.app.database import (
     get_target_deadlines,
 )
 from backend.app.exceptions import SyllabusNotFoundError
-from backend.app.models import PracticeQuestion, RevisionSchedule, TargetDeadline
+from backend.app.models import (
+    MockExamAttempt,
+    PracticeQuestion,
+    RevisionSchedule,
+    SyllabusRecord,
+    TargetDeadline,
+)
 from backend.app.progress import is_subject_enrolled
 from backend.app.schemas import (
     AgendaTaskItem,
     DailyStudyAgendaResponse,
     HierarchicalSyllabus,
+    MasterAgendaTaskItem,
+    MasterDailyAgendaResponse,
+    PerSyllabusSummary,
 )
 
 logger = logging.getLogger(__name__)
@@ -345,3 +354,414 @@ def compute_daily_study_agenda(
         readiness_score=readiness_score,
         items=allocated_items,
     )
+
+
+def compute_master_daily_agenda(
+    session: Session,
+    daily_target_minutes: int = 90,
+    syllabus_ids: Optional[List[str]] = None,
+    target_date_override: Optional[date] = None,
+) -> MasterDailyAgendaResponse:
+    """
+    Compute a deterministic, cross-syllabus master daily study agenda.
+    Unifies priorities across active syllabi into one actionable, enrollment-aware plan:
+    1. Overdue & urgent deadlines (P1, <= 7 days)
+    2. Due SM-2 spaced repetition reviews (P2)
+    3. Recent low mock exam scores (P3, score < 70.0%)
+    4. Weak / unattempted practice questions (P4)
+
+    Enforces:
+    - Canonical 5-tier syllabus hierarchy & leaf-only completion isolation (strictly read-only).
+    - Elective exclusion (unenrolled courses & descendants excluded).
+    - Deduplication by composite key (syllabus_id, node_id) with highest priority elevation.
+    - Time-budget discipline: exactly 25m Pomodoro blocks scheduled, unscheduled tasks preserved.
+    """
+    if daily_target_minutes < 30 or daily_target_minutes > 360:
+        raise ValueError(f"daily_target_minutes must be between 30 and 360, got {daily_target_minutes}")
+
+    today = target_date_override or datetime.now(timezone.utc).date()
+
+    # Query all active syllabi
+    records = session.scalars(
+        select(SyllabusRecord).order_by(SyllabusRecord.created_at.desc())
+    ).all()
+
+    syl_map: Dict[str, SyllabusRecord] = {}
+    for r in records:
+        if r.id not in syl_map:
+            syl_map[r.id] = r
+    total_syllabi_count = len(syl_map)
+
+    if syllabus_ids is not None:
+        target_records: List[SyllabusRecord] = []
+        for sid in syllabus_ids:
+            clean_id = sid.strip()
+            if not clean_id:
+                continue
+            if clean_id not in syl_map:
+                raise SyllabusNotFoundError(clean_id)
+            target_records.append(syl_map[clean_id])
+    else:
+        target_records = list(syl_map.values())
+
+    syllabi_evaluated = len(target_records)
+
+    all_candidates: List[Dict[str, Any]] = []
+
+    for rec in target_records:
+        try:
+            raw_data = json.loads(str(rec.hierarchy_json))
+            syllabus = HierarchicalSyllabus.model_validate(raw_data)
+        except Exception as e:
+            logger.warning("Failed to parse hierarchy for syllabus %s: %s", rec.id, e)
+            continue
+
+        completed_leaf_ids = set(get_completed_leaf_ids(session, rec.id))
+
+        enrolled_leaves: Dict[str, Dict[str, Any]] = {}
+        enrolled_modules: Dict[str, Dict[str, Any]] = {}
+        subject_to_leaves: Dict[str, List[str]] = {}
+        semester_to_leaves: Dict[str, List[str]] = {}
+
+        for yr in syllabus.years:
+            for sem in yr.semesters:
+                sem_leaves: List[str] = []
+                for subj in sem.subjects:
+                    if not is_subject_enrolled(subj):
+                        continue
+                    subj_title = f"{subj.code} - {subj.title}" if getattr(subj, "code", None) else subj.title
+                    subj_leaves: List[str] = []
+
+                    for mod in subj.modules:
+                        mod_leaves: List[str] = []
+                        mod_breadcrumb = f"{yr.title} > {sem.title} > {subj_title}"
+                        for top in mod.topics:
+                            is_comp = top.id in completed_leaf_ids
+                            leaf_breadcrumb = f"{yr.title} > {sem.title} > {subj_title} > {mod.title}"
+                            leaf_info = {
+                                "node_id": top.id,
+                                "title": top.title,
+                                "module_id": mod.id,
+                                "module_title": mod.title,
+                                "subject_id": subj.id,
+                                "subject_title": subj_title,
+                                "semester_id": sem.id,
+                                "semester_title": sem.title,
+                                "is_completed": is_comp,
+                                "breadcrumb": leaf_breadcrumb,
+                            }
+                            enrolled_leaves[top.id] = leaf_info
+                            mod_leaves.append(top.id)
+                            subj_leaves.append(top.id)
+                            sem_leaves.append(top.id)
+
+                        enrolled_modules[mod.id] = {
+                            "node_id": mod.id,
+                            "title": mod.title,
+                            "subject_id": subj.id,
+                            "subject_title": subj_title,
+                            "leaf_ids": mod_leaves,
+                            "breadcrumb": mod_breadcrumb,
+                        }
+                    subject_to_leaves[subj.id] = subj_leaves
+                semester_to_leaves[sem.id] = sem_leaves
+
+        # Priority Tier 1: Overdue and Urgent Deadlines (<= 7 days)
+        deadlines = get_target_deadlines(session, rec.id)
+        deadline_candidates: Dict[str, Dict[str, Any]] = {}
+        for dl in deadlines:
+            days_rem = (dl.target_date - today).days
+            is_overdue = days_rem < 0
+            is_urgent = days_rem <= 7
+            if not is_urgent:
+                continue
+
+            affected_leaves: List[str] = []
+            if dl.node_type == "subject" and dl.node_id in subject_to_leaves:
+                affected_leaves = [lid for lid in subject_to_leaves[dl.node_id] if lid not in completed_leaf_ids]
+            elif dl.node_type == "semester" and dl.node_id in semester_to_leaves:
+                affected_leaves = [lid for lid in semester_to_leaves[dl.node_id] if lid not in completed_leaf_ids]
+            elif dl.node_type in ("module", "subtopic"):
+                if dl.node_id in enrolled_leaves and dl.node_id not in completed_leaf_ids:
+                    affected_leaves = [dl.node_id]
+                elif dl.node_id in enrolled_modules:
+                    affected_leaves = [lid for lid in enrolled_modules[dl.node_id]["leaf_ids"] if lid not in completed_leaf_ids]
+
+            for leaf_id in affected_leaves:
+                urgency_score = -days_rem
+                if leaf_id not in deadline_candidates or urgency_score > deadline_candidates[leaf_id]["urgency_score"]:
+                    deadline_candidates[leaf_id] = {
+                        "leaf_id": leaf_id,
+                        "target_date": dl.target_date,
+                        "days_remaining": days_rem,
+                        "urgency_score": urgency_score,
+                        "is_overdue": is_overdue,
+                    }
+
+        # Priority Tier 2: Due SM-2 Spaced-Repetition Reviews
+        schedules = get_active_revision_schedules(session, rec.id)
+        due_reviews: Dict[str, Dict[str, Any]] = {}
+        for sched in schedules:
+            if sched.leaf_id not in enrolled_leaves:
+                continue
+            if sched.next_review_date <= today:
+                overdue_days = (today - sched.next_review_date).days
+                due_reviews[sched.leaf_id] = {
+                    "leaf_id": sched.leaf_id,
+                    "next_review_date": sched.next_review_date,
+                    "overdue_days": overdue_days,
+                    "repetition_count": sched.repetition_count,
+                    "ease_factor": sched.ease_factor,
+                }
+
+        # Priority Tier 3: Recent Low-Scoring Mock Exam (< 70.0%)
+        # Only evaluate the latest attempt per (syllabus_id, node_id)
+        attempt_stmt = select(MockExamAttempt).where(
+            MockExamAttempt.syllabus_id == rec.id
+        ).order_by(MockExamAttempt.completed_at.desc(), MockExamAttempt.id.desc())
+        recent_attempts = session.scalars(attempt_stmt).all()
+
+        low_exam_candidates: Dict[str, Dict[str, Any]] = {}
+        seen_exam_nodes: Set[str] = set()
+        for att in recent_attempts:
+            if att.node_id in seen_exam_nodes:
+                continue
+            seen_exam_nodes.add(att.node_id)
+            if att.node_id not in enrolled_leaves and att.node_id not in enrolled_modules:
+                continue
+            if att.score_percent < 70.0:
+                low_exam_candidates[att.node_id] = {
+                    "node_id": att.node_id,
+                    "score_percent": att.score_percent,
+                    "completed_at": att.completed_at,
+                    "attempt_id": att.id,
+                }
+
+        # Priority Tier 4: Weak Spots / Unattempted Questions
+        all_questions = get_practice_questions(session, rec.id)
+        weak_candidates: Dict[str, Dict[str, Any]] = {}
+        for q in all_questions:
+            target_node_id = q.node_id
+            is_leaf = target_node_id in enrolled_leaves
+            is_mod = target_node_id in enrolled_modules
+            if not (is_leaf or is_mod):
+                continue
+            if target_node_id not in weak_candidates:
+                weak_candidates[target_node_id] = {
+                    "node_id": target_node_id,
+                    "node_type": "subtopic" if is_leaf else "module",
+                    "needs_practice_count": 0,
+                    "unattempted_count": 0,
+                    "solved_count": 0,
+                }
+            if q.readiness_status == "needs_practice":
+                weak_candidates[target_node_id]["needs_practice_count"] += 1
+            elif q.readiness_status == "unattempted":
+                weak_candidates[target_node_id]["unattempted_count"] += 1
+            elif q.readiness_status == "solved":
+                weak_candidates[target_node_id]["solved_count"] += 1
+
+        # Consolidate candidate nodes for this syllabus
+        syl_candidate_ids: Set[str] = set()
+        syl_candidate_ids.update(deadline_candidates.keys())
+        syl_candidate_ids.update(due_reviews.keys())
+        syl_candidate_ids.update(low_exam_candidates.keys())
+        syl_candidate_ids.update(
+            nid for nid, stats in weak_candidates.items()
+            if stats["needs_practice_count"] > 0 or stats["unattempted_count"] > 0
+        )
+
+        for node_id in syl_candidate_ids:
+            is_leaf = node_id in enrolled_leaves
+            meta = enrolled_leaves[node_id] if is_leaf else enrolled_modules[node_id]
+
+            reasons: List[str] = []
+            primary_priority: Literal["urgent_deadline", "sm2_due", "low_mock_exam", "weak_question"] = "weak_question"
+            priority_rank = 4
+
+            dl_info = deadline_candidates.get(node_id)
+            if dl_info:
+                reasons.append("urgent_deadline")
+                primary_priority = "urgent_deadline"
+                priority_rank = 1
+
+            rev_info = due_reviews.get(node_id)
+            if rev_info:
+                reasons.append("sm2_due")
+                if priority_rank > 2:
+                    primary_priority = "sm2_due"
+                    priority_rank = 2
+
+            mock_info = low_exam_candidates.get(node_id)
+            if mock_info:
+                reasons.append("low_mock_exam")
+                if priority_rank > 3:
+                    primary_priority = "low_mock_exam"
+                    priority_rank = 3
+
+            weak_info = weak_candidates.get(node_id)
+            qualifying_q_count: Optional[int] = None
+            if weak_info and (weak_info["needs_practice_count"] > 0 or weak_info["unattempted_count"] > 0):
+                reasons.append("weak_question")
+                qualifying_q_count = weak_info["needs_practice_count"] + weak_info["unattempted_count"]
+
+            desc_parts: List[str] = []
+            if dl_info:
+                if dl_info["is_overdue"]:
+                    desc_parts.append(f"Target deadline overdue by {abs(dl_info['days_remaining'])}d (target was {dl_info['target_date']})")
+                else:
+                    desc_parts.append(f"Approaching target deadline in {dl_info['days_remaining']}d ({dl_info['target_date']})")
+            if rev_info:
+                desc_parts.append(f"Spaced-repetition review due ({rev_info['overdue_days']}d overdue)")
+            if mock_info:
+                desc_parts.append(f"Recent mock exam scored {mock_info['score_percent']:.1f}% (target: >=70%)")
+            if weak_info:
+                if weak_info["needs_practice_count"] > 0 and weak_info["unattempted_count"] > 0:
+                    desc_parts.append(f"{weak_info['needs_practice_count']} question(s) need practice, {weak_info['unattempted_count']} unattempted")
+                elif weak_info["needs_practice_count"] > 0:
+                    desc_parts.append(f"{weak_info['needs_practice_count']} question(s) need practice")
+                elif weak_info["unattempted_count"] > 0:
+                    desc_parts.append(f"{weak_info['unattempted_count']} unattempted practice question(s)")
+
+            full_desc = " • ".join(desc_parts) if desc_parts else "Scheduled curriculum focus topic"
+
+            # Tier-specific secondary sort keys
+            if primary_priority == "urgent_deadline":
+                # Earliest target date first (negative days_remaining / overdue first)
+                secondary_sort = (dl_info["days_remaining"], 0, 0)
+            elif primary_priority == "sm2_due":
+                # Most overdue review first (earliest next_review_date / highest overdue_days)
+                secondary_sort = (-rev_info["overdue_days"], 0, 0)
+            elif primary_priority == "low_mock_exam":
+                # Lowest score first, then most recent attempt desc
+                secondary_sort = (
+                    mock_info["score_percent"],
+                    -int(mock_info["completed_at"].timestamp()) if mock_info["completed_at"] else 0,
+                    0,
+                )
+            else:  # weak_question
+                needs_cnt = weak_info["needs_practice_count"] if weak_info else 0
+                unatt_cnt = weak_info["unattempted_count"] if weak_info else 0
+                secondary_sort = (-(needs_cnt * 10 + unatt_cnt), -needs_cnt, -unatt_cnt)
+
+            all_candidates.append({
+                "syllabus_id": rec.id,
+                "syllabus_title": rec.title,
+                "node_id": node_id,
+                "node_type": "subtopic" if is_leaf else "module",
+                "node_title": meta["title"],
+                "breadcrumb": meta["breadcrumb"],
+                "priority": primary_priority,
+                "priority_rank": priority_rank,
+                "task_reasons": reasons,
+                "due_date": dl_info["target_date"].isoformat() if dl_info else None,
+                "next_review_date": rev_info["next_review_date"].isoformat() if rev_info else None,
+                "latest_exam_score": mock_info["score_percent"] if mock_info else None,
+                "latest_exam_attempt_at": mock_info["completed_at"].isoformat() if mock_info else None,
+                "qualifying_question_count": qualifying_q_count,
+                "description": full_desc,
+                "secondary_sort": secondary_sort,
+            })
+
+    # Sort deterministically:
+    # 1. priority_rank (1 -> 2 -> 3 -> 4)
+    # 2. secondary_sort (tier-specific urgency)
+    # 3. syllabus_title
+    # 4. breadcrumb
+    # 5. node_id
+    all_candidates.sort(
+        key=lambda c: (
+            c["priority_rank"],
+            c["secondary_sort"],
+            c["syllabus_title"],
+            c["breadcrumb"],
+            c["node_id"],
+        )
+    )
+
+    # Allocate time budget in complete 25m Pomodoro focus blocks
+    num_blocks = daily_target_minutes // 25
+    total_allocated = num_blocks * 25
+
+    items: List[MasterAgendaTaskItem] = []
+    for idx, cand in enumerate(all_candidates):
+        is_scheduled = idx < num_blocks
+        allocated_mins = 25 if is_scheduled else 0
+        alloc_order = (idx + 1) if is_scheduled else None
+
+        item = MasterAgendaTaskItem(
+            syllabus_id=cand["syllabus_id"],
+            syllabus_title=cand["syllabus_title"],
+            node_id=cand["node_id"],
+            node_type=cand["node_type"],
+            node_title=cand["node_title"],
+            breadcrumb=cand["breadcrumb"],
+            priority=cand["priority"],
+            priority_rank=cand["priority_rank"],
+            estimated_minutes=25,
+            allocated_minutes=allocated_mins,
+            is_scheduled=is_scheduled,
+            allocation_order=alloc_order,
+            task_reasons=cand["task_reasons"],
+            due_date=cand["due_date"],
+            next_review_date=cand["next_review_date"],
+            latest_exam_score=cand["latest_exam_score"],
+            latest_exam_attempt_at=cand["latest_exam_attempt_at"],
+            qualifying_question_count=cand["qualifying_question_count"],
+            title=f"Focus on {cand['node_title']}",
+            description=cand["description"],
+        )
+        items.append(item)
+
+    # Generate per-syllabus summaries
+    per_syllabus_summaries: List[PerSyllabusSummary] = []
+    for rec in sorted(target_records, key=lambda r: r.title):
+        s_items = [it for it in items if it.syllabus_id == rec.id]
+        s_scheduled = [it for it in s_items if it.is_scheduled]
+        s_allocated = sum(it.allocated_minutes for it in s_items)
+        s_urgent = sum(1 for it in s_items if "urgent_deadline" in it.task_reasons)
+        s_due_rev = sum(1 for it in s_items if "sm2_due" in it.task_reasons)
+        s_low_exam = sum(1 for it in s_items if "low_mock_exam" in it.task_reasons)
+        s_weak_q = sum(1 for it in s_items if "weak_question" in it.task_reasons)
+
+        per_syllabus_summaries.append(
+            PerSyllabusSummary(
+                syllabus_id=rec.id,
+                syllabus_title=rec.title,
+                pending_items=len(s_items),
+                scheduled_items=len(s_scheduled),
+                allocated_minutes=s_allocated,
+                urgent_deadline_count=s_urgent,
+                due_revision_count=s_due_rev,
+                low_exam_count=s_low_exam,
+                weak_question_count=s_weak_q,
+            )
+        )
+
+    total_pending = len(items)
+    scheduled_count = sum(1 for it in items if it.is_scheduled)
+    unscheduled_count = total_pending - scheduled_count
+    syllabi_with_tasks = len({it.syllabus_id for it in items})
+    urgent_total = sum(1 for it in items if "urgent_deadline" in it.task_reasons)
+    due_rev_total = sum(1 for it in items if "sm2_due" in it.task_reasons)
+    low_exam_total = sum(1 for it in items if "low_mock_exam" in it.task_reasons)
+    weak_q_total = sum(1 for it in items if "weak_question" in it.task_reasons)
+
+    return MasterDailyAgendaResponse(
+        date=today.isoformat(),
+        daily_target_minutes=daily_target_minutes,
+        allocated_minutes=total_allocated,
+        total_pending_items=total_pending,
+        scheduled_items_count=scheduled_count,
+        unscheduled_items_count=unscheduled_count,
+        syllabi_count=total_syllabi_count,
+        syllabi_evaluated=syllabi_evaluated,
+        syllabi_with_tasks=syllabi_with_tasks,
+        urgent_deadline_count=urgent_total,
+        due_revision_count=due_rev_total,
+        low_exam_count=low_exam_total,
+        weak_question_count=weak_q_total,
+        items=items,
+        per_syllabus_summary=per_syllabus_summaries,
+    )
+
