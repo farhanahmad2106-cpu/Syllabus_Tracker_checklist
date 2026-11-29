@@ -1095,4 +1095,94 @@ export interface ReminderSyncResult {
   timestamp: string;
 }
 
+// =========================================================================
+// Phase 18 — Cycle C: Syllabus Comparison & Transfer Credit / Gap Analyzer
+// =========================================================================
+
+export type TransferMatchStatus = 'full_match' | 'partial_match' | 'missing_gap';
+
+export type CurriculumGapType =
+  | 'missing_subject'
+  | 'missing_module'
+  | 'missing_leaf'
+  | 'incomplete_leaf'
+  | 'partially_covered_module';
+
+export type GapSeverity = 'high' | 'medium' | 'low';
+
+export interface SyllabusComparisonAnalysisRequest {
+  source_syllabus_id: string;
+  target_syllabus_id: string;
+}
+
+export interface SubjectAlignmentItem {
+  source_subject_id?: string | null;
+  source_subject_title?: string | null;
+  target_subject_id: string;
+  target_subject_title: string;
+  similarity_percent: number;
+  matched_leaves_count: number;
+  total_target_leaves: number;
+  matched_modules_count: number;
+  total_target_modules: number;
+  target_credits: number;
+  source_completion_percent: number;
+  transfer_status: TransferMatchStatus;
+}
+
+export interface ModuleAlignmentItem {
+  source_module_id?: string | null;
+  source_module_title?: string | null;
+  target_subject_id?: string | null;
+  target_module_id: string;
+  target_module_title: string;
+  similarity_percent: number;
+  matched_leaves_count: number;
+  total_target_leaves: number;
+  module_status: TransferMatchStatus;
+}
+
+export interface CurriculumGapItem {
+  gap_id: string;
+  gap_type: CurriculumGapType;
+  target_subject_id: string;
+  target_subject_title: string;
+  target_module_id?: string | null;
+  target_module_title?: string | null;
+  missing_leaf_ids: string[];
+  missing_leaf_titles: string[];
+  incomplete_leaf_ids: string[];
+  incomplete_leaf_titles: string[];
+  gap_severity: GapSeverity;
+  target_coverage_percent: number;
+  recommended_order: number;
+  prerequisite_gap: boolean;
+  explanation: string;
+}
+
+export interface SyllabusComparisonAnalysisResponse {
+  source_syllabus_id: string;
+  source_syllabus_title: string;
+  target_syllabus_id: string;
+  target_syllabus_title: string;
+  overall_overlap_percent: number;
+  syllabus_equivalence_credits: number;
+  completed_transfer_credits: number;
+  estimated_transfer_credits: number;
+  total_target_credits: number;
+  eligible_target_subject_count: number;
+  eligible_source_subject_count: number;
+  matched_subject_count: number;
+  matched_module_count: number;
+  matched_target_leaf_count: number;
+  total_target_leaf_count: number;
+  subject_alignments: SubjectAlignmentItem[];
+  module_alignments: ModuleAlignmentItem[];
+  curriculum_gaps: CurriculumGapItem[];
+  algorithm_version: string;
+  similarity_thresholds: Record<string, number>;
+  transfer_estimation_disclaimer: string;
+}
+
+
 

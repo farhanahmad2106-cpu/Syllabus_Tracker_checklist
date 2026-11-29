@@ -55,6 +55,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 18 — Cycle A: Automated GitHub Release & Cryptographically Signed Android APK/AAB Pipeline](#-phase-18--cycle-a-automated-github-release--cryptographically-signed-android-apkaab-pipeline)
 - [Phase 18 — Cycle B: Google OAuth 2.0 ID-Token Authentication, Secure Multi-User Syllabus Persistence & Zero-File-Bucket Architecture](#-phase-18--cycle-b-google-oauth-20-id-token-authentication-secure-multi-user-syllabus-persistence--zero-file-bucket-architecture)
 - [Phase 18 — Cycle B (ii): Spaced-Repetition Smart Notifications & Exam Countdown Reminders](#-phase-18--cycle-b-ii-spaced-repetition-smart-notifications--exam-countdown-reminders)
+- [Phase 18 — Cycle C: Syllabus Comparison, Transfer Credit Estimation & Prerequisite Gap Analyzer](#-phase-18--cycle-c-syllabus-comparison-transfer-credit-estimation--prerequisite-gap-analyzer)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1558,6 +1559,92 @@ POST /api/scrape/ingest
 - Redirect and destination validation.
 
 Remote URL ingestion is subject to the configured security policy and supported document formats.
+
+---
+
+## ⚖️ Phase 18 — Cycle C: Syllabus Comparison, Transfer Credit Estimation & Prerequisite Gap Analyzer
+
+Phase 18 Cycle C introduces an analytical, directional curriculum comparison engine that evaluates prior academic coursework (`source_syllabus_id`) against a target degree or program curriculum (`target_syllabus_id`).
+
+The analyzer computes deterministic topic overlap, estimates advisory transfer-credit carryover, maps course alignments, identifies curriculum and prerequisite gaps, and provides deep navigation to target modules requiring enrollment or study.
+
+### 🌟 Key Guarantees & Features
+
+1. **Strictly Read-Only Analytical Behavior:**
+   - Evaluates curriculum similarities and carryover credits without mutating the database tree, completion records, elective exclusions, or enrolled statuses.
+   - Preserves canonical 5-tier academic hierarchy (`Year → Semester → Subject → Module → Subtopic Leaf`).
+
+2. **Deterministic Offline Similarity Engine:**
+   - Zero external LLM or network dependency.
+   - Combines normalized exact title matching, sanitized course-code matching, token Jaccard similarity ($\ge 0.60$), and character 3-gram Dice coefficients ($\ge 0.50$).
+   - Greedy, stable 1-to-1 subject and leaf matching with deterministic ID tie-breaking.
+
+3. **Multi-Tenant User Isolation & Security:**
+   - Both `source_syllabus_id` and `target_syllabus_id` must belong to the authenticated user.
+   - Cross-user syllabus access attempts return `404 Not Found` without disclosing syllabus existence.
+   - Identical IDs are rejected with `422 Unprocessable Content`.
+
+4. **Elective Exclusion & Target-Side Overlap Metrics:**
+   - Unenrolled electives (`is_enrolled == False` or `enrollment_status in ['excluded', 'pending']`) are excluded from matching, overlap ratios, and transfer credit sums.
+   - Target curriculum serves as the true denominator:
+     $$\text{Overall Overlap \%} = \frac{\text{Matched Target Leaves}}{\text{Eligible Target Leaves}} \times 100$$
+   - Distinguishes **Equivalence Credits** (matching enrolled courses) from **Completed Transfer Credits** (source subject 100% completed).
+   - Clear institutional advisory disclaimer:
+     > *"These values are academic planning estimates based on syllabus similarity and recorded completion. Official transfer-credit decisions are made by the receiving institution."*
+
+5. **Prerequisite & Catch-Up Gap Hierarchy:**
+   - Categorizes gaps into deterministic types: `missing_subject`, `missing_module`, `missing_leaf`, and `incomplete_leaf`.
+   - Severity calculation: `high` (missing whole course or prerequisite), `medium` (partially missing modules), `low` (isolated missing topics).
+   - Natural academic curriculum-order catch-up ranking (`recommended_order`).
+
+6. **Interactive Dual-Mode Frontend Modal:**
+   - Upgraded lazy-loaded `CompareSyllabiModal.tsx` (< 30 kB chunk size, within the 512 kB budget gate).
+   - Tab 1: **Transfer Credit & Gap Analyzer** with Source $\to$ Target selectors, quick-swap button, KPI summary cards, expandable Alignment Matrix, filtered gap pills, and one-click *"Switch to Target & Jump to Module"* navigation.
+   - Tab 2: **Multi-Syllabus Overview** preserving 2–4 syllabus side-by-side comparative matrices.
+
+### 🔌 API Endpoint
+
+`POST /api/syllabi/compare-analysis`
+
+**Request Payload:**
+```json
+{
+  "source_syllabus_id": "syl_source_id",
+  "target_syllabus_id": "syl_target_id"
+}
+```
+
+**Response Format:**
+```json
+{
+  "source_syllabus_id": "syl_source_id",
+  "source_syllabus_title": "State University - BS CS",
+  "target_syllabus_id": "syl_target_id",
+  "target_syllabus_title": "City Tech - BS Software Engineering",
+  "overall_overlap_percent": 78.5,
+  "syllabus_equivalence_credits": 32.0,
+  "completed_transfer_credits": 28.0,
+  "estimated_transfer_credits": 28.0,
+  "total_target_credits": 120.0,
+  "eligible_target_subject_count": 30,
+  "eligible_source_subject_count": 28,
+  "matched_subject_count": 8,
+  "matched_module_count": 24,
+  "matched_target_leaf_count": 86,
+  "total_target_leaf_count": 110,
+  "subject_alignments": [],
+  "module_alignments": [],
+  "curriculum_gaps": [],
+  "algorithm_version": "1.0.0-deterministic",
+  "similarity_thresholds": {
+    "subject_threshold": 0.60,
+    "module_threshold": 0.50,
+    "leaf_threshold": 0.50,
+    "full_match_threshold": 0.85
+  },
+  "transfer_estimation_disclaimer": "These values are academic planning estimates based on syllabus similarity and recorded completion. Official transfer-credit decisions are made by the receiving institution."
+}
+```
 
 ---
 

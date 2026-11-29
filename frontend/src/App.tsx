@@ -1363,6 +1363,8 @@ export const DashboardApp: React.FC = () => {
             onClose={() => setIsCompareModalOpen(false)}
             syllabiList={uniqueSyllabi}
             activeSyllabusId={activeSyllabus?.syllabus.id}
+            onSelectSyllabus={selectSyllabus}
+            onNavigateToNode={handleDeepNavigate}
           />
         )}
       </React.Suspense>

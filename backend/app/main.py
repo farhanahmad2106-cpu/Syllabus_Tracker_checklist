@@ -195,6 +195,8 @@ from backend.app.schemas import (
     SyllabusComparisonItem,
     SyllabusComparisonRequest,
     SyllabusComparisonResponse,
+    SyllabusComparisonAnalysisRequest,
+    SyllabusComparisonAnalysisResponse,
     SyllabusPacingSummaryResponse,
     SyllabusRenameRequest,
     SyllabusResponse,
@@ -207,6 +209,7 @@ from backend.app.services.academic_planner import (
     compare_syllabi,
     compute_credit_and_gpa_plan,
 )
+from backend.app.services.curriculum_compare import analyze_curriculum_comparison
 from backend.app.services.study_assistant import (
     ask_study_assistant,
     generate_topic_flashcards,
@@ -2574,6 +2577,25 @@ def compare_syllabi_endpoint(
 ):
     """Compare between 2 and 4 syllabi across curriculum structure, completion, lab ratio, and credits."""
     return compare_syllabi(session=session, syllabus_ids=payload.syllabus_ids)
+
+
+@app.post("/api/syllabi/compare-analysis", response_model=SyllabusComparisonAnalysisResponse)
+def compare_syllabi_analysis_endpoint(
+    payload: SyllabusComparisonAnalysisRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """
+    Phase 18 Cycle C: Directional syllabus comparison, transfer credit estimation, and prerequisite gap analyzer.
+    Compares source_syllabus_id against target_syllabus_id with strict multi-tenant ownership validation.
+    """
+    user_id = current_user.id if current_user else None
+    return analyze_curriculum_comparison(
+        session=session,
+        source_syllabus_id=payload.source_syllabus_id,
+        target_syllabus_id=payload.target_syllabus_id,
+        current_user_id=user_id,
+    )
 
 
 # ===========================================================================

@@ -47,6 +47,7 @@ import type {
   StudySessionEventResponse,
   SubjectAcademicPlanUpdate,
   SyllabusAnalytics,
+  SyllabusComparisonAnalysisResponse,
   SyllabusComparisonResponse,
   SyllabusPacingSummary,
   SyllabusResponse,
@@ -1054,6 +1055,23 @@ export async function compareSyllabi(
     signal,
   });
   return handleResponse<SyllabusComparisonResponse>(res);
+}
+
+export async function compareSyllabiAnalysis(
+  sourceSyllabusId: string,
+  targetSyllabusId: string,
+  signal?: AbortSignal
+): Promise<SyllabusComparisonAnalysisResponse> {
+  const res = await fetch(`${API_BASE}/syllabi/compare-analysis`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      source_syllabus_id: sourceSyllabusId,
+      target_syllabus_id: targetSyllabusId,
+    }),
+    signal,
+  });
+  return handleResponse<SyllabusComparisonAnalysisResponse>(res);
 }
 
 // --- Phase 13 Cycle B: AI Study Assistant & Grounded Flashcards API ---

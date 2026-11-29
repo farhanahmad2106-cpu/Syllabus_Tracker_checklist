@@ -1235,6 +1235,123 @@ class SyllabusComparisonResponse(BaseModel):
 
 
 # ===========================================================================
+# Phase 18 Cycle C: Syllabus Comparison, Transfer Credit & Gap Analyzer
+# ===========================================================================
+
+
+class SyllabusComparisonAnalysisRequest(BaseModel):
+    """Request payload for directional syllabus comparison, transfer credit, and prerequisite gap analysis."""
+    model_config = ConfigDict(strict=False)
+
+    source_syllabus_id: str = Field(..., min_length=1, description="Source syllabus representing prior academic study")
+    target_syllabus_id: str = Field(..., min_length=1, description="Target syllabus representing curriculum to follow")
+
+    @field_validator("source_syllabus_id", "target_syllabus_id")
+    @classmethod
+    def validate_id_format(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Syllabus ID must not be empty or whitespace only")
+        return s
+
+    @model_validator(mode="after")
+    def validate_distinct_syllabi(self) -> "SyllabusComparisonAnalysisRequest":
+        if self.source_syllabus_id == self.target_syllabus_id:
+            raise ValueError("source_syllabus_id and target_syllabus_id must be distinct")
+        return self
+
+
+class SubjectAlignmentItem(BaseModel):
+    """Alignment between an enrolled target subject and its closest source subject equivalent."""
+    model_config = ConfigDict(strict=False)
+
+    source_subject_id: Optional[str] = None
+    source_subject_title: Optional[str] = None
+    target_subject_id: str
+    target_subject_title: str
+    similarity_percent: float = Field(ge=0.0, le=100.0)
+    matched_leaves_count: int = Field(ge=0)
+    total_target_leaves: int = Field(ge=0)
+    matched_modules_count: int = Field(ge=0)
+    total_target_modules: int = Field(ge=0)
+    target_credits: float = Field(ge=0.0)
+    source_completion_percent: float = Field(ge=0.0, le=100.0)
+    transfer_status: Literal["full_match", "partial_match", "missing_gap"]
+
+
+class ModuleAlignmentItem(BaseModel):
+    """Alignment between an enrolled target module and its source module equivalent."""
+    model_config = ConfigDict(strict=False)
+
+    source_module_id: Optional[str] = None
+    source_module_title: Optional[str] = None
+    target_subject_id: Optional[str] = None
+    target_module_id: str
+    target_module_title: str
+    similarity_percent: float = Field(ge=0.0, le=100.0)
+    matched_leaves_count: int = Field(ge=0)
+    total_target_leaves: int = Field(ge=0)
+    module_status: Literal["full_match", "partial_match", "missing_gap"]
+
+
+class CurriculumGapItem(BaseModel):
+    """Specific missing or incomplete curriculum gap in the target syllabus."""
+    model_config = ConfigDict(strict=False)
+
+    gap_id: str
+    gap_type: Literal[
+        "missing_subject",
+        "missing_module",
+        "missing_leaf",
+        "incomplete_leaf",
+        "partially_covered_module",
+    ]
+    target_subject_id: str
+    target_subject_title: str
+    target_module_id: Optional[str] = None
+    target_module_title: Optional[str] = None
+    missing_leaf_ids: List[str] = Field(default_factory=list)
+    missing_leaf_titles: List[str] = Field(default_factory=list)
+    incomplete_leaf_ids: List[str] = Field(default_factory=list)
+    incomplete_leaf_titles: List[str] = Field(default_factory=list)
+    gap_severity: Literal["high", "medium", "low"]
+    target_coverage_percent: float = Field(ge=0.0, le=100.0)
+    recommended_order: int = Field(ge=1)
+    prerequisite_gap: bool = False
+    explanation: str
+
+
+class SyllabusComparisonAnalysisResponse(BaseModel):
+    """Full directional curriculum comparison, transfer credit, and gap report."""
+    model_config = ConfigDict(strict=False)
+
+    source_syllabus_id: str
+    source_syllabus_title: str
+    target_syllabus_id: str
+    target_syllabus_title: str
+    overall_overlap_percent: float = Field(ge=0.0, le=100.0)
+    syllabus_equivalence_credits: float = Field(ge=0.0)
+    completed_transfer_credits: float = Field(ge=0.0)
+    estimated_transfer_credits: float = Field(ge=0.0)
+    total_target_credits: float = Field(ge=0.0)
+    eligible_target_subject_count: int = Field(ge=0)
+    eligible_source_subject_count: int = Field(ge=0)
+    matched_subject_count: int = Field(ge=0)
+    matched_module_count: int = Field(ge=0)
+    matched_target_leaf_count: int = Field(ge=0)
+    total_target_leaf_count: int = Field(ge=0)
+    subject_alignments: List[SubjectAlignmentItem] = Field(default_factory=list)
+    module_alignments: List[ModuleAlignmentItem] = Field(default_factory=list)
+    curriculum_gaps: List[CurriculumGapItem] = Field(default_factory=list)
+    algorithm_version: str = "1.0.0-deterministic"
+    similarity_thresholds: Dict[str, float] = Field(default_factory=dict)
+    transfer_estimation_disclaimer: str = (
+        "These values are academic planning estimates based on syllabus similarity and recorded completion. "
+        "Official transfer-credit decisions are made by the receiving institution."
+    )
+
+
+# ===========================================================================
 # Phase 13 Cycle B: AI Study Assistant, Local RAG & Flashcard Schemas
 # ===========================================================================
 
