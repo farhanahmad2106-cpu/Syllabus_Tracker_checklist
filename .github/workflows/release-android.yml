@@ -1,0 +1,406 @@
+name: Release Android (APK & AAB)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Semantic version tag to release (e.g. v1.5.0). Must be an existing SemVer 2.0.0 tag."
+        required: false
+        type: string
+
+concurrency:
+  group: release-android-${{ github.event.inputs.release_tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Sign, and Publish Android Release
+    runs-on: ubuntu-latest
+
+    steps:
+      # =========================================================================
+      # 1. Tag Resolution & Strict SemVer 2.0.0 Validation
+      # =========================================================================
+      - name: Validate Release Tag and Ref Integrity
+        id: tag_validation
+        run: |
+          set -euo pipefail
+
+          INPUT_TAG="${{ github.event.inputs.release_tag }}"
+          REF_TYPE="${{ github.ref_type }}"
+          REF_NAME="${{ github.ref_name }}"
+
+          if [ -n "$INPUT_TAG" ]; then
+            TARGET_TAG="$INPUT_TAG"
+            echo "Using manually dispatched release tag: $TARGET_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TARGET_TAG="$REF_NAME"
+            echo "Using triggered tag ref: $TARGET_TAG"
+          else
+            echo "::error::Cannot publish a release from branch '$REF_NAME'. A valid existing semantic version tag must be provided via inputs.release_tag or pushed as a git tag."
+            exit 1
+          fi
+
+          # Strict SemVer 2.0.0 validation (e.g., v1.0.0, v1.5.0, v2.0.0-rc.1)
+          SEMVER_REGEX="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$"
+          if [[ ! "$TARGET_TAG" =~ $SEMVER_REGEX ]]; then
+            echo "::error::Tag '$TARGET_TAG' does not conform to Semantic Versioning 2.0.0 (expected format: vX.Y.Z[-prerelease][+build])."
+            exit 1
+          fi
+
+          echo "RELEASE_TAG=$TARGET_TAG" >> "$GITHUB_ENV"
+          echo "tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
+          echo "[SUCCESS] Validated release tag: $TARGET_TAG"
+
+      # =========================================================================
+      # 2. Checkout Repository at the Validated Tag
+      # =========================================================================
+      - name: Checkout Repository at Validated Tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: Verify Tag Commit Resolution
+        run: |
+          set -euo pipefail
+          TAG_COMMIT=$(git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" || true)
+          HEAD_COMMIT=$(git rev-parse HEAD)
+
+          if [ -z "$TAG_COMMIT" ]; then
+            echo "::error::Git tag '${RELEASE_TAG}' does not exist in repository."
+            exit 1
+          fi
+
+          if [ "$TAG_COMMIT" != "$HEAD_COMMIT" ]; then
+            echo "::error::Checkout HEAD ($HEAD_COMMIT) does not match resolved tag commit ($TAG_COMMIT)."
+            exit 1
+          fi
+
+          echo "[SUCCESS] Verified tag '${RELEASE_TAG}' resolves to commit $HEAD_COMMIT."
+
+      # =========================================================================
+      # 3. Secret Preflight Verification (Fails fast before expensive builds)
+      # =========================================================================
+      - name: Set up Python 3.12 for Utilities
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Release Signing Secrets Preflight Check
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python scripts/verify_release_secrets.py
+
+      # =========================================================================
+      # 4. Resolve and Validate Production API Endpoint
+      # =========================================================================
+      - name: Resolve Production API Endpoint
+        id: resolve_api
+        run: |
+          set -euo pipefail
+          CONFIGURED_URL="${{ vars.VITE_API_BASE_URL }}"
+          FALLBACK_URL="https://syllabustrackerchecklist-production.up.railway.app/api"
+
+          if [ -n "$CONFIGURED_URL" ]; then
+            API_URL="$CONFIGURED_URL"
+            echo "Using configured repository variable VITE_API_BASE_URL."
+          else
+            API_URL="$FALLBACK_URL"
+            echo "VITE_API_BASE_URL not configured. Using deterministic production fallback: $FALLBACK_URL"
+          fi
+
+          # Strip trailing slashes
+          API_URL="${API_URL%/}"
+
+          # Security guard: never use development or local URLs in release builds
+          if [[ "$API_URL" =~ localhost|127\.0\.0\.1|0\.0\.0\.0 ]]; then
+            echo "::error::Release builds cannot use a localhost or development API URL: $API_URL"
+            exit 1
+          fi
+
+          if [[ ! "$API_URL" =~ ^https?:// ]]; then
+            echo "::error::Invalid API URL scheme. Must begin with http:// or https://: $API_URL"
+            exit 1
+          fi
+
+          echo "VITE_API_BASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "[SUCCESS] Effective production VITE_API_BASE_URL resolved."
+
+      # =========================================================================
+      # 5. Frontend Quality Gates & Production Build
+      # =========================================================================
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install Frontend Dependencies
+        run: npm --prefix frontend ci
+
+      - name: Strict TypeScript Type Check
+        run: npm --prefix frontend run typecheck
+
+      - name: Run Vitest Regression Suite
+        run: npm --prefix frontend test -- --run
+
+      - name: Compile Production Web Application
+        env:
+          VITE_API_BASE_URL: ${{ env.VITE_API_BASE_URL }}
+        run: npm --prefix frontend run build
+
+      - name: Enforce JavaScript Chunk Size Budget (<= 500 kB)
+        run: python scripts/check_bundle_budget.py frontend/dist --max-bytes 512000
+
+      # =========================================================================
+      # 6. Android SDK and Capacitor Native Setup
+      # =========================================================================
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "gradle"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Synchronize Web Assets with Android Platform
+        run: npx --prefix frontend cap sync android
+
+      # =========================================================================
+      # 7. Compile Android Release APK and AAB
+      # =========================================================================
+      - name: Make Gradle Wrapper Executable
+        run: chmod +x frontend/android/gradlew
+
+      - name: Compile Android Release APK and AAB
+        working-directory: frontend/android
+        run: ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
+
+      # =========================================================================
+      # 8. Discover Android Build Tools & Decode Keystore
+      # =========================================================================
+      - name: Discover Compatible Android Build Tools
+        id: build_tools
+        run: |
+          set -euo pipefail
+          # Find installed build-tools directories and sort them version-wise
+          TOOLS_DIR=""
+          for d in $(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V -r); do
+            if [ -f "$d/zipalign" ] && [ -f "$d/apksigner" ]; then
+              TOOLS_DIR="$d"
+              break
+            fi
+          done
+
+          if [ -z "$TOOLS_DIR" ]; then
+            echo "::error::Could not find Android build-tools containing both zipalign and apksigner under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+
+          echo "Found compatible Android build-tools: $TOOLS_DIR"
+          echo "BUILD_TOOLS_DIR=$TOOLS_DIR" >> "$GITHUB_ENV"
+
+      - name: Decode Ephemeral Signing Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/syllabus-release-key.jks"
+          python -c "import os, base64; open(os.environ['KEYSTORE_PATH'], 'wb').write(base64.b64decode(os.environ['ANDROID_KEYSTORE_BASE64'].strip()))"
+          chmod 600 "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded keystore file is empty or missing at $KEYSTORE_PATH"
+            exit 1
+          fi
+          echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "[SUCCESS] Ephemeral keystore decoded with restrictive file permissions."
+
+      # =========================================================================
+      # 9. Align, Sign, and Verify Release APK
+      # =========================================================================
+      - name: Align and Sign Android Release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          # Locate Gradle release APK output
+          APK_CANDIDATE=""
+          for p in frontend/android/app/build/outputs/apk/release/app-*-unsigned.apk \
+                   frontend/android/app/build/outputs/apk/release/app-release-unsigned.apk \
+                   frontend/android/app/build/outputs/apk/release/app-release.apk; do
+            if [ -f "$p" ]; then
+              APK_CANDIDATE="$p"
+              break
+            fi
+          done
+
+          if [ -z "$APK_CANDIDATE" ]; then
+            echo "::error::Release APK candidate not found under frontend/android/app/build/outputs/apk/release/"
+            ls -la frontend/android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+
+          echo "Discovered raw release APK: $APK_CANDIDATE"
+          ALIGNED_APK="$RUNNER_TEMP/aligned.apk"
+          FINAL_APK="SyllabusTracker-${RELEASE_TAG}-release.apk"
+
+          # Align APK
+          "$BUILD_TOOLS_DIR/zipalign" -p -f -v 4 "$APK_CANDIDATE" "$ALIGNED_APK"
+
+          # Sign APK with v1, v2, and v3 signature schemes using env vars for passwords
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+            --key-pass "env:ANDROID_KEY_PASSWORD" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+
+          if [ ! -s "$FINAL_APK" ]; then
+            echo "::error::Signed APK not generated or empty: $FINAL_APK"
+            exit 1
+          fi
+
+          echo "[SUCCESS] Cryptographically signed release APK: $FINAL_APK"
+
+      - name: Verify APK Cryptographic Signature
+        run: |
+          set -euo pipefail
+          FINAL_APK="SyllabusTracker-${RELEASE_TAG}-release.apk"
+          echo "Verifying cryptographic signature on $FINAL_APK..."
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$FINAL_APK"
+          echo "[SUCCESS] APK signature verification passed."
+
+      # =========================================================================
+      # 10. Sign and Verify Release AAB (Android App Bundle)
+      # =========================================================================
+      - name: Sign Android Release App Bundle (AAB)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          AAB_CANDIDATE="frontend/android/app/build/outputs/bundle/release/app-release.aab"
+          if [ ! -f "$AAB_CANDIDATE" ]; then
+            # Search for any .aab file under outputs/bundle/release/
+            AAB_CANDIDATE=$(find frontend/android/app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          fi
+
+          if [ -z "$AAB_CANDIDATE" ] || [ ! -f "$AAB_CANDIDATE" ]; then
+            echo "::error::Release AAB candidate not found under frontend/android/app/build/outputs/bundle/release/"
+            exit 1
+          fi
+
+          echo "Discovered raw release AAB: $AAB_CANDIDATE"
+          FINAL_AAB="SyllabusTracker-${RELEASE_TAG}-release.aab"
+          cp "$AAB_CANDIDATE" "$FINAL_AAB"
+
+          # Sign AAB using jarsigner with env-based password options supported by Java 21
+          jarsigner \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            -digestalg SHA-256 \
+            -sigalg SHA256withRSA \
+            "$FINAL_AAB" \
+            "$ANDROID_KEY_ALIAS"
+
+          echo "[SUCCESS] Cryptographically signed release AAB: $FINAL_AAB"
+
+      - name: Verify AAB Cryptographic Signature
+        run: |
+          set -euo pipefail
+          FINAL_AAB="SyllabusTracker-${RELEASE_TAG}-release.aab"
+          echo "Verifying cryptographic signature on $FINAL_AAB..."
+          jarsigner -verify -verbose -certs "$FINAL_AAB"
+          echo "[SUCCESS] AAB signature verification passed."
+
+      # =========================================================================
+      # 11. Generate and Verify SHA-256 Checksums
+      # =========================================================================
+      - name: Generate SHA-256 Release Checksums
+        id: checksums
+        run: |
+          set -euo pipefail
+          FINAL_APK="SyllabusTracker-${RELEASE_TAG}-release.apk"
+          FINAL_AAB="SyllabusTracker-${RELEASE_TAG}-release.aab"
+
+          test -s "$FINAL_APK" || { echo "::error::Missing $FINAL_APK"; exit 1; }
+          test -s "$FINAL_AAB" || { echo "::error::Missing $FINAL_AAB"; exit 1; }
+
+          sha256sum "$FINAL_APK" "$FINAL_AAB" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+          echo "SHA256 Checksums:"
+          cat SHA256SUMS.txt
+          echo "[SUCCESS] SHA256SUMS.txt created and verified."
+
+      # =========================================================================
+      # 12. Ephemeral Keystore Cleanup (always runs, even if previous steps fail)
+      # =========================================================================
+      - name: Secure Ephemeral Keystore Cleanup
+        if: always()
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/syllabus-release-key.jks"
+          ALIGNED_APK="$RUNNER_TEMP/aligned.apk"
+          if [ -f "$KEYSTORE_PATH" ]; then
+            shred -u "$KEYSTORE_PATH" 2>/dev/null || rm -f "$KEYSTORE_PATH"
+            echo "[CLEANUP] Ephemeral signing keystore securely removed."
+          fi
+          if [ -f "$ALIGNED_APK" ]; then
+            rm -f "$ALIGNED_APK"
+          fi
+
+      # =========================================================================
+      # 13. Publish GitHub Release
+      # =========================================================================
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "Syllabus Tracker ${{ env.RELEASE_TAG }}"
+          files: |
+            SyllabusTracker-${{ env.RELEASE_TAG }}-release.apk
+            SyllabusTracker-${{ env.RELEASE_TAG }}-release.aab
+            SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            ## 📱 Syllabus Tracker ${{ env.RELEASE_TAG }} Release
+
+            Official Android release binaries for **Syllabus Tracker** (`${{ env.RELEASE_TAG }}`).
+
+            ### 📦 Release Assets
+            - **Universal Android APK:** `SyllabusTracker-${{ env.RELEASE_TAG }}-release.apk`
+            - **Android App Bundle (Google Play):** `SyllabusTracker-${{ env.RELEASE_TAG }}-release.aab`
+            - **SHA-256 Checksums:** `SHA256SUMS.txt`
+
+            ### 🔒 Cryptographic Verification
+            To verify the integrity of your downloaded artifact, run:
+
+            ```bash
+            sha256sum -c SHA256SUMS.txt
+            ```
+
+            *Built and cryptographically signed automatically by the Phase 18 release pipeline.*

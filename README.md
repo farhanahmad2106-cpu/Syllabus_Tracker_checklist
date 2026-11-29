@@ -52,6 +52,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 17 — Cycle A: Interactive Quiz & Timed Mock Exam Mode, Guided Self-Grading & Offline Synchronization](#-phase-17--cycle-a-interactive-quiz--timed-mock-exam-mode-guided-self-grading--offline-synchronization)
 - [Phase 17 — Cycle B: Multi-Syllabus Master Daily Agenda & Cross-Course Study Planner](#-phase-17--cycle-b-multi-syllabus-master-daily-agenda--cross-course-study-planner)
 - [Phase 17 — Cycle C: Automated GitHub Actions CI/CD & Cross-Platform Build Verification Pipeline](#-phase-17--cycle-c-automated-github-actions-cicd--cross-platform-build-verification-pipeline)
+- [Phase 18 — Cycle A: Automated GitHub Release & Cryptographically Signed Android APK/AAB Pipeline](#-phase-18--cycle-a-automated-github-release--cryptographically-signed-android-apkaab-pipeline)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1247,6 +1248,137 @@ backend\venv\Scripts\python.exe scripts/check_bundle_budget.py frontend/dist --m
 
 # 3. GitHub Actions Workflow YAML Validation
 backend\venv\Scripts\python.exe -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"
+```
+
+---
+
+## 🚀 Phase 18 — Cycle A: Automated GitHub Release & Cryptographically Signed Android APK/AAB Pipeline
+
+Phase 18 Cycle A introduces an automated, tag-triggered release pipeline (`.github/workflows/release-android.yml`) that builds, signs, verifies, and publishes universal Android APK and Android App Bundle (AAB) release artifacts with SHA-256 integrity checksums.
+
+### 🛡️ Release Pipeline Architecture
+
+```
+                       [ Push Tag vX.Y.Z / Workflow Dispatch ]
+                                          │
+                                          ▼
+                      [ Step 1: Strict SemVer 2.0.0 Validation ]
+                      • Reject branches or non-SemVer tag formats
+                      • Verify tag exists and resolves to commit
+                                          │
+                                          ▼
+                      [ Step 2: Secret Preflight Check ]
+                      • python scripts/verify_release_secrets.py
+                      • Checks presence & Base64 validity of signing keys
+                      • Fails immediately before any expensive builds
+                                          │
+                                          ▼
+                      [ Step 3: Frontend Quality & Build Gates ]
+                      • Strict TypeScript type check (tsc --noEmit)
+                      • Vitest regression suite (228 tests across 28 files)
+                      • Production Vite build with baked VITE_API_BASE_URL
+                      • Bundle budget gate (<= 500 kB per JS chunk)
+                                          │
+                                          ▼
+                      [ Step 4: Capacitor Platform Synchronization ]
+                      • JDK 21 (Temurin) & Android SDK (compileSdk 35)
+                      • npx cap sync android
+                                          │
+                                          ▼
+                      [ Step 5: Android Release Compilation ]
+                      • ./gradlew assembleRelease bundleRelease
+                                          │
+                                          ▼
+                      [ Step 6: Keystore Decoding & Discovery ]
+                      • Dynamic Build Tools discovery (zipalign & apksigner)
+                      • Decode ephemeral keystore to $RUNNER_TEMP (chmod 600)
+                                          │
+                                          ▼
+                      [ Step 7: APK Alignment & Cryptographic Signing ]
+                      • zipalign 4-byte page alignment
+                      • apksigner with v1, v2, and v3 signature schemes
+                      • apksigner verify --verbose
+                                          │
+                                          ▼
+                      [ Step 8: AAB Cryptographic Signing ]
+                      • jarsigner with SHA-256 & SHA256withRSA
+                      • jarsigner -verify --verbose
+                                          │
+                                          ▼
+                      [ Step 9: SHA-256 Checksums & Publication ]
+                      • sha256sum SyllabusTracker-${TAG}-release.* > SHA256SUMS.txt
+                      • Ephemeral keystore cleanup (if: always())
+                      • softprops/action-gh-release@v2
+```
+
+### 🔑 Required GitHub Secrets
+
+To sign Android release artifacts, configure these four secrets in your repository:
+**Repository → Settings → Secrets and variables → Actions → Repository secrets**
+
+| Secret Name | Description | Example / Format |
+| :--- | :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded Android `.jks` release keystore file | Single-line Base64 ASCII string generated via helper |
+| `ANDROID_KEYSTORE_PASSWORD` | Password protecting the keystore file | Secret passphrase |
+| `ANDROID_KEY_ALIAS` | Private key alias inside the keystore | e.g. `syllabus-release-key` |
+| `ANDROID_KEY_PASSWORD` | Password protecting the specific key alias | Secret passphrase |
+
+> [!CAUTION]
+> Never commit `.jks` keystores, Base64 output, or passwords to Git. The release pipeline decodes the keystore into an ephemeral file in `$RUNNER_TEMP`, sets restrictive permissions (`chmod 600`), and securely wipes it upon job completion (`if: always()`).
+
+### 🌐 Production API Base URL Configuration
+
+The release workflow bakes the production backend URL into the web bundle:
+- **GitHub Repository Variable:** `VITE_API_BASE_URL` (under `Repository → Settings → Secrets and variables → Actions → Variables`).
+- **Deterministic Fallback:** If unset, defaults to:
+  `https://syllabustrackerchecklist-production.up.railway.app/api`
+- **Safety Guard:** Release compilation will fail fast if `VITE_API_BASE_URL` contains `localhost`, `127.0.0.1`, or `0.0.0.0`.
+
+### 🛠️ Keystore Base64 Preparation Helper
+
+Generate the Base64 value for `ANDROID_KEYSTORE_BASE64` using the provided helper:
+
+```bash
+# Print Base64 string directly to terminal (ready to copy into GitHub Secret)
+python scripts/generate_keystore_base64.py --file /path/to/release-keystore.jks
+
+# Or save to an uncommitted text file
+python scripts/generate_keystore_base64.py --file /path/to/release-keystore.jks --output secret_base64.txt
+```
+
+### 🏷️ Creating and Publishing an Android Release
+
+#### Automatic Tag Trigger (Recommended)
+1. Ensure all local tests pass and your branch is clean.
+2. Create and push a valid semantic version tag (SemVer 2.0.0):
+   ```bash
+   git tag v1.5.0
+   git push origin v1.5.0
+   ```
+3. The release workflow automatically starts, runs all verification gates, signs the binaries, and publishes the release on GitHub.
+
+#### Manual Workflow Dispatch
+1. Navigate to **Actions → Release Android (APK & AAB) → Run workflow**.
+2. Select target tag (e.g. `v1.5.0`) in the `release_tag` input field.
+3. *Note: Manual dispatch rejects publishing directly from a branch; an existing valid SemVer tag is strictly required.*
+
+### 📦 Published Release Assets
+
+Each published release includes:
+- `SyllabusTracker-vX.Y.Z-release.apk`: Universal sideloadable Android APK (v1/v2/v3 signed, zipalign 4-byte aligned).
+- `SyllabusTracker-vX.Y.Z-release.aab`: Signed Android App Bundle for Google Play distribution.
+- `SHA256SUMS.txt`: Cryptographic checksums file for release integrity verification.
+
+### 🔍 Artifact Verification
+
+Verify the integrity of downloaded binaries against `SHA256SUMS.txt`:
+
+```bash
+# Linux / macOS
+sha256sum -c SHA256SUMS.txt
+
+# Windows PowerShell
+Get-FileHash -Algorithm SHA256 .\SyllabusTracker-v1.5.0-release.apk
 ```
 
 ---
