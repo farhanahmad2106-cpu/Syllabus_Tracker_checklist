@@ -1184,5 +1184,40 @@ export interface SyllabusComparisonAnalysisResponse {
   transfer_estimation_disclaimer: string;
 }
 
+// =========================================================================
+// Phase 19 Cycle A: AI Study Coach & 7-Day Remediation Plan Interfaces
+// =========================================================================
 
+export type RemediationActionType = 'review_notes' | 'solve_pyqs' | 'sm2_recall' | 'retake_mock';
+export type RemediationGenerationMode = 'llm' | 'deterministic_fallback';
 
+export interface RemediationTaskItem {
+  task_id: string;
+  node_id: string;
+  node_title: string;
+  breadcrumb: string;
+  action_type: RemediationActionType;
+  estimated_minutes: number;
+  rationale: string;
+  completed: boolean;
+}
+
+export interface RemediationDayPlan {
+  day_number: number;
+  theme: string;
+  tasks: RemediationTaskItem[];
+  total_minutes: number;
+  completed_tasks: number;
+  total_tasks: number;
+}
+
+export interface RemediationPlanResponse {
+  id: string;
+  syllabus_id: string;
+  daily_minutes_budget: number;
+  generation_mode: RemediationGenerationMode;
+  coach_summary: string;
+  days: RemediationDayPlan[];
+  created_at: string;
+  updated_at: string;
+}

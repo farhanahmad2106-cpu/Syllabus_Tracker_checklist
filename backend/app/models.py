@@ -767,6 +767,70 @@ class MockExamSession(SQLModel, table=True):
     )
 
 
+class RemediationPlanRecord(SQLModel, table=True):
+    """Persistent 7-day personalized academic recovery and remediation plan (Phase 19 Cycle A)."""
+    __tablename__ = "remediation_plans"
+    __table_args__ = (
+        Index("ix_remediation_plans_syllabus_created", "syllabus_id", "created_at"),
+        CheckConstraint("daily_minutes_budget >= 30 AND daily_minutes_budget <= 360", name="ck_remediation_plans_daily_budget"),
+        CheckConstraint("generation_mode IN ('llm', 'deterministic_fallback')", name="ck_remediation_plans_generation_mode"),
+    )
+
+    id: str = DBField(
+        default_factory=lambda: f"rem_{uuid4().hex[:12]}",
+        primary_key=True,
+    )
+
+    syllabus_id: str = DBField(
+        index=True,
+        foreign_key="syllabi.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+
+    user_id: Optional[str] = DBField(
+        default=None,
+        index=True,
+        foreign_key="users.id",
+        ondelete="SET NULL",
+        nullable=True,
+    )
+
+    daily_minutes_budget: int = DBField(
+        default=90,
+        nullable=False,
+        description="Daily study budget in minutes (30-360)",
+    )
+
+    generation_mode: str = DBField(
+        default="deterministic_fallback",
+        nullable=False,
+        description="llm or deterministic_fallback",
+    )
+
+    coach_summary: str = DBField(
+        default="",
+        nullable=False,
+        description="Diagnostic analysis and educational recovery strategy",
+    )
+
+    plan_json: str = DBField(
+        default="[]",
+        nullable=False,
+        description="Serialized validated 7-day remediation plan JSON",
+    )
+
+    created_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    updated_at: datetime = DBField(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
 class UserRecord(Base):
     """User identity record for authenticated accounts (Phase 18 Cycle B)."""
     __tablename__ = "users"
@@ -910,6 +974,12 @@ class SyllabusRecord(Base):
 
     mock_exam_sessions = relationship(
         MockExamSession,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    remediation_plans = relationship(
+        RemediationPlanRecord,
         cascade="all, delete-orphan",
         passive_deletes=True,
     )

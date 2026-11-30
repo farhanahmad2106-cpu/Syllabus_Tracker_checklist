@@ -38,6 +38,9 @@ import { DailyAgendaPanel } from './DailyAgendaPanel';
 const CurriculumMasteryMap = React.lazy(() =>
   import('./CurriculumMasteryMap').then((m) => ({ default: m.CurriculumMasteryMap }))
 );
+const RemediationPlanModal = React.lazy(() =>
+  import('./RemediationPlanModal').then((m) => ({ default: m.RemediationPlanModal }))
+);
 import type {
   AcademicPlanResponse,
   DueRevisionItem,
@@ -120,6 +123,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   } | null>(null);
   const [isSyncingCalendar, setIsSyncingCalendar] = useState<boolean>(false);
   const [calendarSyncFeedback, setCalendarSyncFeedback] = useState<string | null>(null);
+  const [isRemediationModalOpen, setIsRemediationModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (academicPlanProp) {
@@ -506,6 +510,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             onStartFocus={onStartFocus}
             onNavigateToNode={onNavigateToNode}
             onNavigateToCrossSyllabusNode={onNavigateToCrossSyllabusNode}
+            onOpenRemediationPlan={() => setIsRemediationModalOpen(true)}
           />
 
           {/* Section 1: KPI Summary Cards (6 Cards Grid) */}
@@ -1498,11 +1503,22 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
               Practice questions and past-paper problems mapped to syllabus modules and subtopics (enrolled courses only).
             </p>
           </div>
-          {examReadiness?.overall && examReadiness.overall.total > 0 && (
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20 self-start sm:self-auto tabular-nums">
-              {Math.round(examReadiness.overall.readiness_percent)}% Exam Ready
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setIsRemediationModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-violet-600 hover:bg-violet-700 text-white shadow-xs transition-colors cursor-pointer"
+              title="Open AI 7-Day Personalized Academic Recovery Plan"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI 7-Day Recovery Plan</span>
+            </button>
+            {examReadiness?.overall && examReadiness.overall.total > 0 && (
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20 tabular-nums">
+                {Math.round(examReadiness.overall.readiness_percent)}% Exam Ready
+              </span>
+            )}
+          </div>
         </div>
 
         {examReadiness?.overall && examReadiness.overall.total > 0 ? (
@@ -1647,6 +1663,20 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         )}
       </div>
         </>
+      )}
+
+      {/* Phase 19: AI Study Coach & 7-Day Recovery Plan Modal */}
+      {isRemediationModalOpen && (
+        <React.Suspense fallback={null}>
+          <RemediationPlanModal
+            isOpen={isRemediationModalOpen}
+            onClose={() => setIsRemediationModalOpen(false)}
+            syllabusId={syllabusId}
+            syllabusTitle={syllabusTitle}
+            onStartFocus={onStartFocus}
+            onNavigateToNode={onNavigateToNode}
+          />
+        </React.Suspense>
       )}
     </div>
   );

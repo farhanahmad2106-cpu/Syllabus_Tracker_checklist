@@ -2035,9 +2035,63 @@ class ClaimLegacyResponse(BaseModel):
     claimed_count: int = 0
 
 
+# =============================================================================
+# Phase 19 Cycle A: AI Study Coach & 7-Day Remediation Plan Schemas
+# =============================================================================
+
+RemediationActionType = Literal["review_notes", "solve_pyqs", "sm2_recall", "retake_mock"]
+RemediationGenerationMode = Literal["llm", "deterministic_fallback"]
 
 
+class RemediationTaskItem(BaseModel):
+    """Actionable remediation task scheduled within a 7-day study plan."""
+    model_config = ConfigDict(strict=False)
+
+    task_id: str = Field(..., min_length=1, description="Unique stable task identifier within the plan")
+    node_id: str = Field(..., min_length=1, description="Actual syllabus node ID (Tier-4 Module or Tier-5 Subtopic)")
+    node_title: str = Field(..., min_length=1, description="Verified title of the syllabus topic")
+    breadcrumb: str = Field(..., min_length=1, description="Verified academic hierarchy breadcrumb")
+    action_type: RemediationActionType = Field(..., description="Action category: review_notes, solve_pyqs, sm2_recall, retake_mock")
+    estimated_minutes: int = Field(..., gt=0, description="Task duration in minutes (>0)")
+    rationale: str = Field(..., min_length=1, description="Concise evidence-based reason for scheduling this task")
+    completed: bool = Field(default=False, description="Whether student checked off this coaching task")
 
 
+class RemediationDayPlan(BaseModel):
+    """Curriculum recovery schedule for one day of the 7-day remediation plan."""
+    model_config = ConfigDict(strict=False)
+
+    day_number: int = Field(..., ge=1, le=7, description="Day index from 1 to 7")
+    theme: str = Field(..., min_length=1, description="Short descriptive pedagogical focus for the day")
+    tasks: List[RemediationTaskItem] = Field(default_factory=list, description="Ordered remediation tasks")
+    total_minutes: int = Field(default=0, ge=0, description="Total minutes allocated across tasks")
+    completed_tasks: int = Field(default=0, ge=0, description="Number of completed tasks for this day")
+    total_tasks: int = Field(default=0, ge=0, description="Total number of tasks scheduled for this day")
 
 
+class RemediationPlanResponse(BaseModel):
+    """Complete 7-day personalized academic recovery and remediation plan."""
+    model_config = ConfigDict(strict=False)
+
+    id: str = Field(..., description="Unique plan identifier")
+    syllabus_id: str = Field(..., description="Target syllabus ID")
+    daily_minutes_budget: int = Field(..., ge=30, le=360, description="Daily time budget in minutes (30-360)")
+    generation_mode: RemediationGenerationMode = Field(..., description="llm or deterministic_fallback")
+    coach_summary: str = Field(..., description="Diagnostic analysis and educational strategy")
+    days: List[RemediationDayPlan] = Field(..., description="Exactly 7 day schedules")
+    created_at: datetime
+    updated_at: datetime
+
+
+class RemediationGenerateRequest(BaseModel):
+    """Request payload to generate a 7-day remediation plan."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    daily_minutes: int = Field(default=90, ge=30, le=360, description="Target study minutes per day (30 - 360)")
+
+
+class RemediationTaskToggleRequest(BaseModel):
+    """Request payload to toggle remediation task completion."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    completed: bool = Field(..., description="Target completion status")

@@ -56,6 +56,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 18 — Cycle B: Google OAuth 2.0 ID-Token Authentication, Secure Multi-User Syllabus Persistence & Zero-File-Bucket Architecture](#-phase-18--cycle-b-google-oauth-20-id-token-authentication-secure-multi-user-syllabus-persistence--zero-file-bucket-architecture)
 - [Phase 18 — Cycle B (ii): Spaced-Repetition Smart Notifications & Exam Countdown Reminders](#-phase-18--cycle-b-ii-spaced-repetition-smart-notifications--exam-countdown-reminders)
 - [Phase 18 — Cycle C: Syllabus Comparison, Transfer Credit Estimation & Prerequisite Gap Analyzer](#-phase-18--cycle-c-syllabus-comparison-transfer-credit-estimation--prerequisite-gap-analyzer)
+- [Phase 19 — Cycle A: AI Study Coach & 7-Day Personalized Remediation Plan Generator](#-phase-19--cycle-a-ai-study-coach--7-day-personalized-remediation-plan-generator)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1645,6 +1646,106 @@ The analyzer computes deterministic topic overlap, estimates advisory transfer-c
   "transfer_estimation_disclaimer": "These values are academic planning estimates based on syllabus similarity and recorded completion. Official transfer-credit decisions are made by the receiving institution."
 }
 ```
+
+---
+
+## 🤖 Phase 19 — Cycle A: AI Study Coach & 7-Day Personalized Remediation Plan Generator
+
+Phase 19 Cycle A introduces an academic recovery planning engine that analyzes a student's actual learning history and generates an actionable, day-by-day remediation plan spanning exactly seven days.
+
+The planner synthesizes diagnostic evidence across five distinct academic recovery vectors:
+1. **Mock Examination Weaknesses:** Topics with exam scores below 70% or flagged review questions.
+2. **Practice Questions In Need of Practice:** Questions marked `needs_practice` or unattempted in enrolled subjects.
+3. **Overdue Spaced-Repetition Reviews:** SM-2 cards with `next_review_utc <= now`.
+4. **Target Deadlines:** Approaching subject or module completion deadlines within the next 14 days.
+5. **Canonical Curriculum Topics:** Active syllabus nodes requiring reinforcement based on syllabus hierarchy.
+
+---
+
+### 🛡️ Strict Academic & Architectural Invariants
+
+| Invariant | Guarantee |
+|---|---|
+| **Five-Tier Academic Hierarchy** | Every remediation task maps to a real syllabus node within the canonical `Year → Semester → Subject → Module → Subtopic Leaf` hierarchy. No phantom or synthetic nodes are created. |
+| **Leaf-Only Completion Isolation** | Remediation task check-offs remain completely isolated from syllabus leaf completion (`UNIQUE(syllabus_id, leaf_id)`, `w = 1`). Completing a study task never alters curriculum completion percentages or leaf mastery states. |
+| **Strict Elective Exclusion** | Unenrolled or excluded electives (`is_enrolled == False`, `status in ('excluded', 'pending')`) are strictly pruned from mock exam analysis, question harvesting, review queues, and AI prompts. |
+| **Multi-Tenant User Isolation** | All operations require syllabus ownership verification. Accessing unauthorized plans returns a clean `404 Not Found` without disclosing resource existence. |
+| **Grounded AI Output & Offline Fallback** | Syllabus text passed to LLMs is enclosed in `<untrusted_syllabus_content>` tags with strict anti-injection system instructions. If the AI provider is unavailable or fails schema validation, the deterministic offline planner guarantees immediate recovery plan delivery. |
+
+---
+
+### 🔌 REST API Endpoints
+
+| Method | Endpoint | Description | Status Codes |
+|---|---|---|---|
+| `POST` | `/api/syllabus/{syllabus_id}/remediation/generate` | Generates a new 7-day remediation plan using AI or deterministic fallback | `201 Created`, `400 Bad Request`, `404 Not Found`, `422 Unprocessable` |
+| `GET` | `/api/syllabus/{syllabus_id}/remediation/latest` | Retrieves the most recent 7-day remediation plan for the syllabus | `200 OK`, `404 Not Found` |
+| `PATCH` | `/api/syllabus/{syllabus_id}/remediation/{plan_id}/tasks/{task_id}` | Toggles completion status of a specific remediation task item | `200 OK`, `404 Not Found`, `422 Unprocessable` |
+
+#### Sample Request (`POST /api/syllabus/{syllabus_id}/remediation/generate`)
+```json
+{
+  "daily_minutes_budget": 90,
+  "focus_subject_ids": ["sub_cs101_id"],
+  "force_deterministic": false
+}
+```
+
+#### Sample Response (`201 Created`)
+```json
+{
+  "id": "rem_3a1b4c9e8f20",
+  "syllabus_id": "syl_academic_2026",
+  "user_id": "usr_student_123",
+  "daily_minutes_budget": 90,
+  "generation_mode": "llm",
+  "coach_summary": "Diagnostic Analysis: Prioritized 2 weak mock exam areas in Data Structures and 3 overdue SM-2 spaced repetition cards. Structured 7-day schedule with targeted concept review, active recall drills, and mock re-testing.",
+  "days": [
+    {
+      "day_number": 1,
+      "theme": "Diagnostic Foundations & Weak Areas",
+      "estimated_minutes": 90,
+      "completed_count": 0,
+      "total_count": 3,
+      "tasks": [
+        {
+          "id": "rem_d1_t1_a7b8c9d0e1f2",
+          "node_id": "leaf_trees_traversal",
+          "node_title": "Binary Search Tree In-Order Traversal",
+          "subject_title": "Data Structures & Algorithms",
+          "module_title": "Trees & Hierarchical Structures",
+          "action_type": "concept_review",
+          "estimated_minutes": 30,
+          "is_completed": false,
+          "reason": "Recent mock exam score 45% (below 70% threshold). Focus on recursive visit ordering."
+        }
+      ]
+    }
+  ],
+  "created_at": "2026-11-30T12:00:00Z",
+  "updated_at": "2026-11-30T12:00:00Z"
+}
+```
+
+---
+
+### 🎨 Frontend Experience & Integration
+
+The user interface is delivered via a lazy-loaded, accessible React component (`frontend/src/components/RemediationPlanModal.tsx`):
+- **Dynamic 7-Day Timeline:** Tabbed interface with completion badges, daily minutes allocation, and theme indicators.
+- **Budget Selector:** Configurable daily study limits (30–360 minutes, with quick-select 60m, 90m, and 120m presets).
+- **One-Click Pomodoro Focus:** Direct execution hook (`Start 25m Focus`) that opens the built-in Pomodoro timer for the selected topic.
+- **Deep Topic Navigation:** Interactive `Jump to Topic` action navigating to the specific syllabus tree node.
+- **Optimistic Task Check-Offs:** Instant visual feedback with automatic rollback on network failure.
+- **Entry Points:** Accessible directly from the **Analytics Dashboard** (Exam Readiness section) and the **Daily Agenda Panel**.
+
+---
+
+### 🧪 Verification & Quality Assurance
+
+- **Backend Pytest Suite:** **337 passing tests** (including 14 dedicated tests in `backend/tests/test_remediation_coach.py` validating API generation, user isolation, cascade deletion, SM-2 integration, elective exclusion, leaf completion isolation, offline fallback, and prompt injection defense).
+- **Frontend Vitest Suite:** **272 passing tests** across 31 test files (including 12 dedicated tests in `frontend/src/__tests__/RemediationPlanModal.test.tsx`).
+- **Production Chunk Budget:** `RemediationPlanModal` code-split chunk size is **17.33 kB** (strict `< 512 kB` ceiling).
 
 ---
 

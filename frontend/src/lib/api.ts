@@ -33,6 +33,7 @@ import type {
   PracticeQuestionCreate,
   PracticeQuestionListResponse,
   PracticeQuestionUpdate,
+  RemediationPlanResponse,
   ReviewRatingRequest,
   ReviewRatingResponse,
   ScrapePreview,
@@ -1469,6 +1470,56 @@ export async function fetchMockExamHistory(
   return handleResponse<MockExamHistoryResponse>(res);
 }
 
+// =========================================================================
+// Phase 19 Cycle A: AI Study Coach & 7-Day Remediation Plan API
+// =========================================================================
 
+export async function generateRemediationPlan(
+  syllabusId: string,
+  dailyMinutes: number = 90,
+  signal?: AbortSignal
+): Promise<RemediationPlanResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/remediation/generate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ daily_minutes: dailyMinutes }),
+      signal,
+    }
+  );
+  return handleResponse<RemediationPlanResponse>(res);
+}
 
+export async function fetchLatestRemediationPlan(
+  syllabusId: string,
+  signal?: AbortSignal
+): Promise<RemediationPlanResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/remediation/latest`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<RemediationPlanResponse>(res);
+}
 
+export async function toggleRemediationTask(
+  syllabusId: string,
+  planId: string,
+  taskId: string,
+  completed: boolean,
+  signal?: AbortSignal
+): Promise<RemediationPlanResponse> {
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/remediation/${encodeURIComponent(planId)}/tasks/${encodeURIComponent(taskId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ completed }),
+      signal,
+    }
+  );
+  return handleResponse<RemediationPlanResponse>(res);
+}

@@ -46,11 +46,13 @@ from backend.app.database import (
     get_completed_leaf_ids,
     get_db,
     get_exam_readiness_analytics,
+    get_latest_remediation_plan,
     get_mock_exam_history,
     get_mock_exam_session,
     get_practice_question,
     get_practice_questions,
     get_practice_questions_node_counts,
+    get_remediation_plan,
     get_study_flashcard,
     get_study_flashcards,
     get_syllabus_by_feed_token_hash,
@@ -73,6 +75,7 @@ from backend.app.database import (
     set_syllabus_feed_token,
     set_syllabus_share_token,
     submit_mock_exam_attempt,
+    toggle_remediation_task,
     update_bulk_completion,
     update_leaf_completion,
     update_practice_question,
@@ -165,6 +168,11 @@ from backend.app.schemas import (
     PracticeQuestionSummary,
     PracticeQuestionUpdate,
     ProgressSummary,
+    RemediationDayPlan,
+    RemediationGenerateRequest,
+    RemediationPlanResponse,
+    RemediationTaskItem,
+    RemediationTaskToggleRequest,
     ResourceResponse,
     ReviewRatingRequest,
     ReviewRatingResponse,
@@ -219,6 +227,7 @@ from backend.app.services.study_agenda import (
     compute_daily_study_agenda,
     compute_master_daily_agenda,
 )
+from backend.app.services.remediation_coach import generate_7day_remediation_plan
 
 from backend.app.services.analytics import (
     compute_syllabus_analytics,
@@ -3459,10 +3468,131 @@ def submit_mock_exam_endpoint(
     )
 
 
+# =========================================================================
+# Phase 19 — AI Study Coach & 7-Day Remediation Plan Endpoints
+# =========================================================================
+
+@app.post(
+    "/api/syllabus/{syllabus_id}/remediation/generate",
+    response_model=RemediationPlanResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_remediation_plan_endpoint(
+    syllabus_id: str,
+    payload: RemediationGenerateRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """
+    Generate an authoritative 7-day personalized academic remediation plan.
+    Integrates mock exam weaknesses, practice questions, SM-2 reviews, and target deadlines.
+    Enforces daily study minutes budget (30 - 360m) and strict elective exclusion.
+    """
+    get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
+
+    try:
+        user_id = current_user.id if current_user else None
+        plan = generate_7day_remediation_plan(
+            session=session,
+            syllabus_id=syllabus_id,
+            daily_minutes=payload.daily_minutes,
+            user_id=user_id,
+        )
+        return plan
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
 
 
+@app.get(
+    "/api/syllabus/{syllabus_id}/remediation/latest",
+    response_model=RemediationPlanResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_latest_remediation_plan_endpoint(
+    syllabus_id: str,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """
+    Fetch the latest 7-day remediation plan for an enrolled syllabus.
+    Returns 404 if no plan exists or if it belongs to another user.
+    """
+    get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
+
+    user_id = current_user.id if current_user else None
+    plan_record = get_latest_remediation_plan(session, syllabus_id, user_id=user_id)
+    if not plan_record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No remediation plan found for syllabus '{syllabus_id}'.",
+        )
+
+    days_data = json.loads(plan_record.plan_json or "[]")
+    days = [RemediationDayPlan.model_validate(d) for d in days_data]
+
+    return RemediationPlanResponse(
+        id=plan_record.id,
+        syllabus_id=plan_record.syllabus_id,
+        daily_minutes_budget=plan_record.daily_minutes_budget,
+        generation_mode=plan_record.generation_mode,  # type: ignore[arg-type]
+        coach_summary=plan_record.coach_summary,
+        days=days,
+        created_at=plan_record.created_at,
+        updated_at=plan_record.updated_at,
+    )
 
 
+@app.patch(
+    "/api/syllabus/{syllabus_id}/remediation/{plan_id}/tasks/{task_id}",
+    response_model=RemediationPlanResponse,
+    status_code=status.HTTP_200_OK,
+)
+def toggle_remediation_task_endpoint(
+    syllabus_id: str,
+    plan_id: str,
+    task_id: str,
+    payload: RemediationTaskToggleRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """
+    Toggle completion status of a remediation task within an existing plan.
+    Leaf completion is strictly NOT modified (leaf-only completion isolation).
+    Returns 404 if the plan or task does not exist or belongs to another user.
+    """
+    get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
 
+    user_id = current_user.id if current_user else None
+    try:
+        plan_record = toggle_remediation_task(
+            session=session,
+            syllabus_id=syllabus_id,
+            plan_id=plan_id,
+            task_id=task_id,
+            completed=payload.completed,
+            user_id=user_id,
+        )
+        session.commit()
+    except ValueError as e:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
 
+    days_data = json.loads(plan_record.plan_json or "[]")
+    days = [RemediationDayPlan.model_validate(d) for d in days_data]
 
+    return RemediationPlanResponse(
+        id=plan_record.id,
+        syllabus_id=plan_record.syllabus_id,
+        daily_minutes_budget=plan_record.daily_minutes_budget,
+        generation_mode=plan_record.generation_mode,  # type: ignore[arg-type]
+        coach_summary=plan_record.coach_summary,
+        days=days,
+        created_at=plan_record.created_at,
+        updated_at=plan_record.updated_at,
+    )

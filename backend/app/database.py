@@ -27,6 +27,7 @@ from backend.app.models import (
     MockExamAttempt,
     MockExamSession,
     PracticeQuestion,
+    RemediationPlanRecord,
     RevisionEvent,
     RevisionSchedule,
     StudyFlashcard,
@@ -278,6 +279,18 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
                 try:
                     conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)"))
                     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+                    conn.commit()
+                except Exception:
+                    pass
+
+            # Phase 19 Cycle A: Ensure remediation_plans table exists
+            rp_check = conn.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name='remediation_plans'"))
+            if not rp_check.fetchone():
+                RemediationPlanRecord.__table__.create(bind=conn, checkfirst=True)
+                conn.commit()
+            else:
+                try:
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_remediation_plans_syllabus_created ON remediation_plans (syllabus_id, created_at)"))
                     conn.commit()
                 except Exception:
                     pass
@@ -2423,8 +2436,111 @@ def get_mock_exam_history(
     return list(session.scalars(stmt).all())
 
 
+# =========================================================================
+# Phase 19 Cycle A: Remediation Plan Persistence Helpers
+# =========================================================================
+
+def save_remediation_plan(
+    session: Session,
+    syllabus_id: str,
+    daily_minutes_budget: int,
+    generation_mode: str,
+    coach_summary: str,
+    plan_json: str,
+    user_id: Optional[str] = None,
+    plan_id: Optional[str] = None,
+) -> RemediationPlanRecord:
+    """Save or update a 7-day remediation plan record transactionally."""
+    eff_user_id = get_effective_user_id(user_id)
+    now = datetime.now(timezone.utc)
+    plan_rec = RemediationPlanRecord(
+        id=plan_id or f"rem_{uuid4().hex[:12]}",
+        syllabus_id=syllabus_id,
+        user_id=eff_user_id,
+        daily_minutes_budget=daily_minutes_budget,
+        generation_mode=generation_mode,
+        coach_summary=coach_summary,
+        plan_json=plan_json,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(plan_rec)
+    session.flush()
+    return plan_rec
 
 
+def get_remediation_plan(
+    session: Session,
+    syllabus_id: str,
+    plan_id: str,
+    user_id: Optional[str] = None,
+) -> Optional[RemediationPlanRecord]:
+    """Retrieve a remediation plan by syllabus_id and plan_id with user isolation."""
+    eff_user_id = get_effective_user_id(user_id)
+    stmt = select(RemediationPlanRecord).where(
+        RemediationPlanRecord.syllabus_id == syllabus_id,
+        RemediationPlanRecord.id == plan_id,
+    )
+    if eff_user_id is not None:
+        stmt = stmt.where(RemediationPlanRecord.user_id == eff_user_id)
+    else:
+        stmt = stmt.where(RemediationPlanRecord.user_id.is_(None))
+    return session.scalars(stmt).first()
 
 
+def get_latest_remediation_plan(
+    session: Session,
+    syllabus_id: str,
+    user_id: Optional[str] = None,
+) -> Optional[RemediationPlanRecord]:
+    """Retrieve the most recent remediation plan for a syllabus with user isolation."""
+    eff_user_id = get_effective_user_id(user_id)
+    stmt = select(RemediationPlanRecord).where(
+        RemediationPlanRecord.syllabus_id == syllabus_id
+    )
+    if eff_user_id is not None:
+        stmt = stmt.where(RemediationPlanRecord.user_id == eff_user_id)
+    else:
+        stmt = stmt.where(RemediationPlanRecord.user_id.is_(None))
+    stmt = stmt.order_by(RemediationPlanRecord.created_at.desc())
+    return session.scalars(stmt).first()
 
+
+def toggle_remediation_task(
+    session: Session,
+    syllabus_id: str,
+    plan_id: str,
+    task_id: str,
+    completed: bool,
+    user_id: Optional[str] = None,
+) -> RemediationPlanRecord:
+    """
+    Atomically toggle a remediation task's completed state within a plan.
+    Recalculates completed_tasks on the day and updates updated_at.
+    Raises ValueError if plan or task is not found.
+    Leaf completion is strictly NOT modified.
+    """
+    plan = get_remediation_plan(session, syllabus_id, plan_id, user_id=user_id)
+    if not plan:
+        raise ValueError(f"Remediation plan '{plan_id}' not found for syllabus '{syllabus_id}'.")
+
+    days_data = json.loads(plan.plan_json or "[]")
+    task_found = False
+
+    for day in days_data:
+        tasks = day.get("tasks", [])
+        for task in tasks:
+            if task.get("task_id") == task_id:
+                task["completed"] = completed
+                task_found = True
+        # Recalculate day completed_tasks and total_tasks
+        day["completed_tasks"] = sum(1 for t in tasks if t.get("completed", False))
+        day["total_tasks"] = len(tasks)
+
+    if not task_found:
+        raise ValueError(f"Task '{task_id}' not found in remediation plan '{plan_id}'.")
+
+    plan.plan_json = json.dumps(days_data)
+    plan.updated_at = datetime.now(timezone.utc)
+    session.flush()
+    return plan

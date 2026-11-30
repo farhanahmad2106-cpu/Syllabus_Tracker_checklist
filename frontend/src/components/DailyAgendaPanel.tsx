@@ -36,6 +36,7 @@ export interface DailyAgendaPanelProps {
   ) => void;
   onNavigateToNode?: (nodeId: string) => void;
   onNavigateToCrossSyllabusNode?: (syllabusId: string, nodeId: string) => void;
+  onOpenRemediationPlan?: () => void;
 }
 
 const PRESET_MINUTES = [60, 90, 120, 180];
@@ -46,6 +47,7 @@ export const DailyAgendaPanel: React.FC<DailyAgendaPanelProps> = ({
   onStartFocus,
   onNavigateToNode,
   onNavigateToCrossSyllabusNode,
+  onOpenRemediationPlan,
 }) => {
   const [scope, setScope] = useState<'current' | 'master'>('current');
   const [dailyMinutes, setDailyMinutes] = useState<number>(90);
@@ -218,6 +220,20 @@ export const DailyAgendaPanel: React.FC<DailyAgendaPanelProps> = ({
               </button>
             ))}
           </div>
+
+          {/* AI 7-Day Recovery Plan Action */}
+          {onOpenRemediationPlan && (
+            <button
+              type="button"
+              onClick={onOpenRemediationPlan}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-violet-600 hover:bg-violet-700 text-white shadow-xs transition-colors cursor-pointer"
+              title="Open AI 7-Day Personalized Academic Recovery Plan"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">AI 7-Day Recovery Plan</span>
+              <span className="sm:hidden">7-Day Plan</span>
+            </button>
+          )}
 
           {/* Refresh Button */}
           <button
