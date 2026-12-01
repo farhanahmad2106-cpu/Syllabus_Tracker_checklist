@@ -57,6 +57,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 18 — Cycle B (ii): Spaced-Repetition Smart Notifications & Exam Countdown Reminders](#-phase-18--cycle-b-ii-spaced-repetition-smart-notifications--exam-countdown-reminders)
 - [Phase 18 — Cycle C: Syllabus Comparison, Transfer Credit Estimation & Prerequisite Gap Analyzer](#-phase-18--cycle-c-syllabus-comparison-transfer-credit-estimation--prerequisite-gap-analyzer)
 - [Phase 19 — Cycle A: AI Study Coach & 7-Day Personalized Remediation Plan Generator](#-phase-19--cycle-a-ai-study-coach--7-day-personalized-remediation-plan-generator)
+- [Phase 19 — Cycle B: Natural-Language Syllabus Q&A with Inline Citation Deep-Links](#-phase-19--cycle-b-natural-language-syllabus-qa-with-inline-citation-deep-links)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1746,6 +1747,59 @@ The user interface is delivered via a lazy-loaded, accessible React component (`
 - **Backend Pytest Suite:** **337 passing tests** (including 14 dedicated tests in `backend/tests/test_remediation_coach.py` validating API generation, user isolation, cascade deletion, SM-2 integration, elective exclusion, leaf completion isolation, offline fallback, and prompt injection defense).
 - **Frontend Vitest Suite:** **272 passing tests** across 31 test files (including 12 dedicated tests in `frontend/src/__tests__/RemediationPlanModal.test.tsx`).
 - **Production Chunk Budget:** `RemediationPlanModal` code-split chunk size is **17.33 kB** (strict `< 512 kB` ceiling).
+
+---
+
+## 💬 Phase 19 — Cycle B: Natural-Language Syllabus Q&A with Inline Citation Deep-Links
+
+Phase 19 Cycle B upgrades the AI Study Assistant (`StudyAssistantDrawer`), backend retrieval service, and SQLite FTS5 pipeline to deliver grounded natural-language Q&A across all enrolled academic sources with deterministic inline citation deep-links.
+
+### 📚 Grounded Multi-Source FTS5 Retrieval
+
+The upgraded FTS5 virtual table (`syllabus_retrieval_fts`) indexes and synchronizes three verified academic sources:
+1. **Official Syllabus Text (`syllabus_text`):** Enrolled **Tier-4 Modules** and **Tier-5 Subtopic Leaves** with canonical breadcrumbs (`Subject > Module` / `Subject > Module > Subtopic`).
+2. **Personal Study Notes (`topic_note`):** Private `TopicNote` entries synced automatically on create, update, and delete.
+3. **Practice Questions & Rubrics (`practice_question`):** `PracticeQuestion` prompts, solution rubrics (`answer_notes`), and source excerpts synced on CRUD transitions.
+
+### 🛡️ Security, Tenant Isolation & Grounding Guarantees
+
+| Guarantee | Enforcement |
+|---|---|
+| **Multi-Tenant Isolation** | `POST /api/syllabus/{syllabus_id}/assistant/ask` enforces ownership via `get_verified_syllabus`, blocking cross-user and unauthorized guest access to user-owned syllabi with `404 Not Found`. |
+| **Strict Elective Exclusion** | Unenrolled electives (`is_enrolled == False` or `enrollment_status` in `'excluded'`, `'pending'`) are filtered out during FTS indexing, retrieval, focus-node validation, and citation verification. |
+| **Deterministic Inline Citations** | Every `[n]` marker in `answer_markdown` (outside code blocks/inline code) resolves strictly to `citations[n - 1]`. Invalid or forged citations and unsupported claims are pruned, with remaining markers sequentially renumbered. |
+| **Prompt-Injection Fencing** | All retrieved excerpts are fenced inside `<untrusted_syllabus_content>` tags with anti-injection system instructions, combined with safe Markdown rendering in React (no raw HTML execution or unsafe `javascript:`/`data:` URLs). |
+| **Offline Deterministic Fallback** | When no LLM provider is configured, offline, times out, or emits invalid citations, the assistant seamlessly runs a reproducible extractive planner with multi-source `[n]` citations and grounded follow-ups. |
+| **Read-Only Leaf Isolation** | Q&A queries and citation deep-link navigation never modify leaf completion checkboxes (`UNIQUE(syllabus_id, leaf_id)`, `w = 1`) or progress metrics. |
+
+### 🔌 API Request & Response Contract
+
+`POST /api/syllabus/{syllabus_id}/assistant/ask`
+
+- **Request (`StudyAssistantRequest` / `AssistantAskRequest`):**
+  - `question` (1–2000 chars)
+  - `focus_node_id` (optional verified Tier-4 Module or Tier-5 Subtopic ID to contextually boost retrieval without blocking related enrolled syllabus context; invalid or excluded focus nodes return `422`)
+  - `leaf_id` / `subject_id` (optional legacy scoping parameters)
+- **Response (`GroundedStudyAnswer` / `AssistantAskResponse`):**
+  - `answer_state`: `"supported" | "partial" | "insufficient_evidence"`
+  - `answer_markdown`: GitHub-flavored Markdown containing `[1]`, `[2]`, ... inline citation markers
+  - `citations`: Ordered list of `SyllabusCitationItem` (`tier`, `node_id`, `node_title`, `breadcrumb`, `source_type`, `excerpt`, `relevance_score`)
+  - `generation_mode`: `"llm" | "deterministic_fallback"`
+  - `suggested_followups`: Up to 3 grounded follow-up questions
+
+### 🎨 Frontend UX & Deep-Link Navigation
+
+- **Interactive Inline Citation Chips:** `[1] Topic Title` pills inside assistant Markdown highlight matching source cards on hover/focus and jump directly to the cited Tier-4 Module or Tier-5 Subtopic.
+- **Expandable Source Cards:** Show source badges (`Syllabus`, `My Note`, `PYQ Rubric`), canonical breadcrumbs, truncated/expandable verbatim excerpts, and `"Jump to Topic"` deep-links.
+- **Ancestor Auto-Expansion & Excerpt Highlight:** Clicking any citation automatically expands collapsed ancestor containers (including lab courses), scrolls the target node into view, and temporarily highlights both the node and cited excerpt without mutating checkboxes.
+- **Scope to Active Topic & Follow-Up Chips:** Optional topic-scope toggle sends `focus_node_id` cleanly, clears stale context on syllabus switches, and preserves active scope when clicking suggested follow-ups.
+- **Preserved Lazy Loading:** `StudyAssistantDrawer` remains code-split via `React.lazy()` (`21.61 kB` production chunk).
+
+### 🧪 Verification & Quality Assurance
+
+- **Backend Pytest Suite:** **344 passing tests** (including 16 tests in `backend/tests/test_study_assistant.py` covering multi-source FTS5 indexing & question CRUD sync, focus-node boosting/validation, pending/excluded elective blocking, deterministic fallback repeatability, citation pruning/renumbering, code-block preservation, prompt-injection fencing, multi-tenant isolation, and read-only leaf guarantees).
+- **Frontend Vitest Suite:** **278 passing tests** across 31 test files (including 11 tests in `frontend/src/__tests__/StudyAssistantDrawer.test.tsx`).
+- **Production Bundle Budget:** `StudyAssistantDrawer` chunk size is **21.61 kB** (strictly within the `512 kB` limit).
 
 ---
 

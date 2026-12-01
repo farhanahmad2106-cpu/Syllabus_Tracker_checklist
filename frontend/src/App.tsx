@@ -33,7 +33,7 @@ import { FileUpload } from './components/FileUpload';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
 import { PomodoroTimerBar } from './components/PomodoroTimerBar';
 import { ProgressBar } from './components/ProgressBar';
-import { SyllabusTree } from './components/SyllabusTree';
+import { getSemesterSubjects, isSubjectEnrolled, SyllabusTree } from './components/SyllabusTree';
 import { TopicNotesDrawer } from './components/TopicNotesDrawer';
 import { TopicResourcesModal } from './components/TopicResourcesModal';
 import { GoogleLoginModal } from './components/GoogleLoginModal';
@@ -169,6 +169,8 @@ export const DashboardApp: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [targetNavNodeId, setTargetNavNodeId] = useState<string | null>(null);
+  const [targetNavExcerpt, setTargetNavExcerpt] = useState<string | null>(null);
+  const [activeTreeNodeId, setActiveTreeNodeId] = useState<string | null>(null);
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'tree' | 'analytics'>('tree');
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
   const [selectedAcademicSubject, setSelectedAcademicSubject] = useState<Subject | null>(null);
@@ -208,6 +210,51 @@ export const DashboardApp: React.FC = () => {
     );
     return unregister;
   }, []);
+
+  // Clear active tree node context when syllabus switches
+  useEffect(() => {
+    setActiveTreeNodeId(null);
+    setTargetNavNodeId(null);
+    setTargetNavExcerpt(null);
+  }, [activeSyllabus?.syllabus.id]);
+
+  // Build map of verified enrolled Tier-4 & Tier-5 nodes for Study Assistant scoping
+  const enrolledNodeIndex = useMemo(() => {
+    const metaMap = new Map<string, { id: string; title: string; breadcrumb: string }>();
+    const validIds = new Set<string>();
+    const syl = activeSyllabus?.syllabus;
+    if (!syl) return { metaMap, validIds };
+
+    for (const yr of syl.years || []) {
+      for (const sem of yr.semesters || []) {
+        for (const subj of getSemesterSubjects(sem)) {
+          if (!isSubjectEnrolled(subj)) continue;
+          const subjLabel = subj.code ? `${subj.code} - ${subj.title}` : subj.title;
+          for (const mod of subj.modules || []) {
+            validIds.add(mod.id);
+            metaMap.set(mod.id, {
+              id: mod.id,
+              title: mod.title,
+              breadcrumb: `${subjLabel} > ${mod.title}`,
+            });
+            for (const top of mod.topics || []) {
+              validIds.add(top.id);
+              metaMap.set(top.id, {
+                id: top.id,
+                title: top.title,
+                breadcrumb: `${subjLabel} > ${mod.title} > ${top.title}`,
+              });
+            }
+          }
+        }
+      }
+    }
+    return { metaMap, validIds };
+  }, [activeSyllabus?.syllabus]);
+
+  const activeNodeMeta = activeTreeNodeId
+    ? enrolledNodeIndex.metaMap.get(activeTreeNodeId) || null
+    : null;
 
   // Fetch academic plan when active syllabus changes
   useEffect(() => {
@@ -481,9 +528,11 @@ export const DashboardApp: React.FC = () => {
     }
   };
 
-  const handleDeepNavigate = (nodeId: string) => {
+  const handleDeepNavigate = (nodeId: string, excerpt?: string) => {
     setActiveWorkspaceTab('tree');
     setTargetNavNodeId(nodeId);
+    setTargetNavExcerpt(excerpt ?? null);
+    setActiveTreeNodeId(nodeId);
   };
 
   const handleCrossSyllabusNavigate = useCallback(
@@ -1153,20 +1202,38 @@ export const DashboardApp: React.FC = () => {
                   noteLeafIds={noteLeafIds}
                   resourceCounts={resourceCounts}
                   questionCounts={questionCounts}
-                  onOpenNote={openNoteDrawer}
+                  onOpenNote={(id, title) => {
+                    setActiveTreeNodeId(id);
+                    openNoteDrawer(id, title);
+                  }}
                   onOpenResource={openResourceModal}
-                  onOpenQuestions={(id, tier, title) => setActiveQuestionNode({ id, tier, title })}
-                  onOpenMockExam={(id, tier, title) => setActiveMockExamNode({ id, tier, title })}
+                  onOpenQuestions={(id, tier, title) => {
+                    setActiveTreeNodeId(id);
+                    setActiveQuestionNode({ id, tier, title });
+                  }}
+                  onOpenMockExam={(id, tier, title) => {
+                    setActiveTreeNodeId(id);
+                    setActiveMockExamNode({ id, tier, title });
+                  }}
                   targetNodeId={targetNavNodeId}
-                  onTargetNodeNavigated={() => setTargetNavNodeId(null)}
+                  targetExcerpt={targetNavExcerpt}
+                  onTargetNodeNavigated={() => {
+                    setTargetNavNodeId(null);
+                    setTargetNavExcerpt(null);
+                  }}
                   academicPlansMap={academicPlansMap}
                   onOpenAcademicPlan={handleOpenAcademicPlan}
-                  onOpenFlashcards={(leafId, leafTitle) => setActiveFlashcardLeaf({ leafId, leafTitle })}
+                  onOpenFlashcards={(leafId, leafTitle) => {
+                    setActiveTreeNodeId(leafId);
+                    setActiveFlashcardLeaf({ leafId, leafTitle });
+                  }}
                   onOpenStudyAssistant={(leafId, leafTitle) => {
+                    setActiveTreeNodeId(leafId);
                     setAssistantScope({ leafId, leafTitle });
                     setIsAssistantOpen(true);
                   }}
                   onStartFocus={(nodeId, nodeTitle) => {
+                    setActiveTreeNodeId(nodeId);
                     pomodoroTimer.start(nodeId, nodeTitle, activeSyllabus.syllabus.id);
                   }}
                 />
@@ -1386,7 +1453,7 @@ export const DashboardApp: React.FC = () => {
         )}
       </React.Suspense>
 
-      {/* Phase 13 Cycle B: AI Study Assistant Drawer */}
+      {/* Phase 13 Cycle B / 19 Cycle B: AI Study Assistant Drawer */}
       <React.Suspense fallback={null}>
         {isAssistantOpen && (
           <StudyAssistantDrawer
@@ -1395,8 +1462,12 @@ export const DashboardApp: React.FC = () => {
             syllabusId={activeSyllabus?.syllabus.id || ''}
             initialLeafId={assistantScope.leafId}
             initialLeafTitle={assistantScope.leafTitle}
+            activeNodeId={activeNodeMeta?.id ?? null}
+            activeNodeTitle={activeNodeMeta?.title ?? null}
+            activeNodeBreadcrumb={activeNodeMeta?.breadcrumb ?? null}
+            validNodeIds={enrolledNodeIndex.validIds}
+            onNavigateToNode={handleDeepNavigate}
             onNavigateToLeaf={(leafId) => {
-              setActiveWorkspaceTab('tree');
               handleDeepNavigate(leafId);
             }}
           />

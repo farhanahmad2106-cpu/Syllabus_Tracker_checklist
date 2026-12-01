@@ -47,6 +47,7 @@ export interface SyllabusTreeProps {
   onOpenNote?: (leafId: string, leafTitle: string) => void;
   onOpenResource?: (nodeId: string, nodeType: 'subtopic' | 'module', nodeTitle: string) => void;
   targetNodeId?: string | null;
+  targetExcerpt?: string | null;
   onTargetNodeNavigated?: (nodeId: string) => void;
   academicPlansMap?: Record<string, SubjectAcademicPlanItem>;
   onOpenAcademicPlan?: (subj: Subject) => void;
@@ -177,6 +178,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
   onOpenNote,
   onOpenResource,
   targetNodeId,
+  targetExcerpt = null,
   onTargetNodeNavigated,
   academicPlansMap,
   onOpenAcademicPlan,
@@ -210,6 +212,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
   });
 
   const [highlightedNodeId, setHighlightedNodeId] = useState<string | null>(null);
+  const [highlightedExcerpt, setHighlightedExcerpt] = useState<string | null>(null);
   const highlightTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toggleExpand = (id: string) => {
@@ -242,14 +245,16 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
       return next;
     });
 
-    // 3. Set temporary visual highlight
+    // 3. Set temporary visual highlight & grounded excerpt callout
     setHighlightedNodeId(targetNodeId);
+    setHighlightedExcerpt(targetExcerpt ?? null);
     if (highlightTimeoutRef.current) {
       clearTimeout(highlightTimeoutRef.current);
     }
     highlightTimeoutRef.current = setTimeout(() => {
       setHighlightedNodeId(null);
-    }, 2200);
+      setHighlightedExcerpt(null);
+    }, targetExcerpt ? 5000 : 2200);
 
     // 4. Scroll into view and focus post-render
     const frameId = requestAnimationFrame(() => {
@@ -274,7 +279,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
         clearTimeout(highlightTimeoutRef.current);
       }
     };
-  }, [targetNodeId, syllabus, onTargetNodeNavigated]);
+  }, [targetNodeId, targetExcerpt, syllabus, onTargetNodeNavigated]);
 
   return (
     <div className="space-y-4" data-testid="syllabus-tree-root">
@@ -298,6 +303,7 @@ export const SyllabusTree: React.FC<SyllabusTreeProps> = ({
             nodeProgress={nodeProgress}
             expandedNodes={expandedNodes}
             highlightedNodeId={highlightedNodeId}
+            highlightedExcerpt={highlightedExcerpt}
             onToggleExpand={toggleExpand}
             onToggleLeaf={onToggleLeaf}
             onToggleBranch={onToggleBranch}
@@ -367,6 +373,7 @@ interface YearCardProps {
   onClearDeadline?: (nodeId: string) => Promise<void>;
   expandedNodes: Record<string, boolean>;
   highlightedNodeId: string | null;
+  highlightedExcerpt?: string | null;
   onToggleExpand: (id: string) => void;
   onToggleLeaf: (leafId: string, isCompleted: boolean) => void;
   onToggleBranch: (nodeId: string, isCompleted: boolean) => void;
@@ -399,6 +406,7 @@ const YearCard: React.FC<YearCardProps> = ({
   onClearDeadline,
   expandedNodes,
   highlightedNodeId,
+  highlightedExcerpt,
   onToggleExpand,
   onToggleLeaf,
   onToggleBranch,
@@ -486,6 +494,7 @@ const YearCard: React.FC<YearCardProps> = ({
               onClearDeadline={onClearDeadline}
               expandedNodes={expandedNodes}
               highlightedNodeId={highlightedNodeId}
+            highlightedExcerpt={highlightedExcerpt}
               onToggleExpand={onToggleExpand}
               onToggleLeaf={onToggleLeaf}
               onToggleBranch={onToggleBranch}
@@ -523,6 +532,7 @@ interface SemesterCardProps {
   onClearDeadline?: (nodeId: string) => Promise<void>;
   expandedNodes: Record<string, boolean>;
   highlightedNodeId: string | null;
+  highlightedExcerpt?: string | null;
   onToggleExpand: (id: string) => void;
   onToggleLeaf: (leafId: string, isCompleted: boolean) => void;
   onToggleBranch: (nodeId: string, isCompleted: boolean) => void;
@@ -551,6 +561,7 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
   onClearDeadline,
   expandedNodes,
   highlightedNodeId,
+  highlightedExcerpt,
   onToggleExpand,
   onToggleLeaf,
   onToggleBranch,
@@ -653,6 +664,7 @@ const SemesterCard: React.FC<SemesterCardProps> = ({
               onClearDeadline={onClearDeadline}
               expandedNodes={expandedNodes}
               highlightedNodeId={highlightedNodeId}
+            highlightedExcerpt={highlightedExcerpt}
               onToggleExpand={onToggleExpand}
               onToggleLeaf={onToggleLeaf}
               onToggleBranch={onToggleBranch}
@@ -690,6 +702,7 @@ interface SubjectCardProps {
   onClearDeadline?: (nodeId: string) => Promise<void>;
   expandedNodes: Record<string, boolean>;
   highlightedNodeId: string | null;
+  highlightedExcerpt?: string | null;
   onToggleExpand: (id: string) => void;
   onToggleLeaf: (leafId: string, isCompleted: boolean) => void;
   onToggleBranch: (nodeId: string, isCompleted: boolean) => void;
@@ -718,6 +731,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
   onClearDeadline,
   expandedNodes,
   highlightedNodeId,
+  highlightedExcerpt,
   onToggleExpand,
   onToggleLeaf,
   onToggleBranch,
@@ -903,6 +917,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
               nodeProgress={nodeProgress}
               expandedNodes={expandedNodes}
               highlightedNodeId={highlightedNodeId}
+            highlightedExcerpt={highlightedExcerpt}
               onToggleExpand={onToggleExpand}
               onToggleLeaf={onToggleLeaf}
               onToggleBranch={onToggleBranch}
@@ -936,6 +951,7 @@ interface ModuleCardProps {
   nodeProgress: Record<string, ProgressSummary>;
   expandedNodes: Record<string, boolean>;
   highlightedNodeId: string | null;
+  highlightedExcerpt?: string | null;
   onToggleExpand: (id: string) => void;
   onToggleLeaf: (leafId: string, isCompleted: boolean) => void;
   onToggleBranch: (nodeId: string, isCompleted: boolean) => void;
@@ -960,6 +976,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
   nodeProgress,
   expandedNodes,
   highlightedNodeId,
+  highlightedExcerpt,
   onToggleExpand,
   onToggleLeaf,
   onToggleBranch,
@@ -1147,6 +1164,18 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
         )}
       </div>
 
+      {isTarget && highlightedExcerpt && (
+        <div
+          data-testid={`citation-highlight-excerpt-${mod.id}`}
+          className="px-3 py-2 bg-emerald-500/10 border-b border-emerald-500/30 text-[11px] text-[var(--text-primary)] flex items-start gap-2"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1 italic text-[var(--text-secondary)] break-words">
+            "{highlightedExcerpt}"
+          </div>
+        </div>
+      )}
+
       {/* Module Content: Topic Leaf Rows */}
       <CollapsibleWrapper isExpanded={isExpanded} contentId={contentId}>
         <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-canvas)]/30">
@@ -1158,6 +1187,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
               isCompleted={completedSet.has(topic.id)}
               disabled={isMutating}
               highlightedNodeId={highlightedNodeId}
+            highlightedExcerpt={highlightedExcerpt}
               onToggleLeaf={onToggleLeaf}
               hasNote={noteLeafIds ? noteLeafIds.has(topic.id) : false}
               resourceCount={resourceCounts ? resourceCounts[topic.id] || 0 : 0}
@@ -1186,6 +1216,7 @@ interface TopicLeafRowProps {
   isCompleted: boolean;
   disabled: boolean;
   highlightedNodeId: string | null;
+  highlightedExcerpt?: string | null;
   onToggleLeaf: (leafId: string, isCompleted: boolean) => void;
   hasNote?: boolean;
   resourceCount?: number;
@@ -1205,6 +1236,7 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
   isCompleted,
   disabled,
   highlightedNodeId,
+  highlightedExcerpt,
   onToggleLeaf,
   hasNote = false,
   resourceCount = 0,
@@ -1230,12 +1262,13 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
     <div
       data-node-id={topic.id}
       data-testid={`topic-row-${topic.id}`}
-      className={`flex items-center justify-between px-2.5 py-1.5 sm:px-3 sm:py-2 pl-2 md:pl-4 transition-all duration-200 group min-h-[44px] ${
+      className={`px-2.5 py-1.5 sm:px-3 sm:py-2 pl-2 md:pl-4 transition-all duration-200 group min-h-[44px] ${
         isTarget
           ? 'ring-2 ring-emerald-500/80 bg-emerald-500/10 shadow-[0_0_16px_rgba(16,185,129,0.25)] highlight-target'
           : 'hover:bg-[var(--bg-surface-hover)]'
       }`}
     >
+      <div className="flex items-center justify-between">
       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
         <label
           htmlFor={checkboxId}
@@ -1406,6 +1439,16 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
 
         <SourceEvidence subtopic={topic} />
       </div>
+      </div>
+      {isTarget && highlightedExcerpt && (
+        <div
+          data-testid={`citation-highlight-excerpt-${topic.id}`}
+          className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] text-[var(--text-secondary)] italic flex items-start gap-1.5 break-words"
+        >
+          <Sparkles className="w-3 h-3 text-emerald-500 shrink-0 mt-0.5" />
+          <span className="min-w-0 flex-1">"{highlightedExcerpt}"</span>
+        </div>
+      )}
     </div>
   );
 };

@@ -1356,23 +1356,89 @@ class SyllabusComparisonAnalysisResponse(BaseModel):
 # ===========================================================================
 
 
-class StudyCitation(BaseModel):
-    """Verifiable source evidence citation grounded in official syllabus or student notes."""
+class SyllabusCitationItem(BaseModel):
+    """Verifiable source evidence citation grounded in syllabus text, personal notes, or practice questions."""
     model_config = ConfigDict(strict=False, extra="forbid")
 
-    leaf_id: str = Field(..., description="Stable unique ID of the Tier-5 subtopic leaf")
-    authority: Literal["official_syllabus", "personal_note"] = Field(
-        ..., description="Provenance category of the supporting evidence"
+    tier: Literal[4, 5] = Field(default=5, description="Canonical curriculum tier (4=Module, 5=Subtopic Leaf)")
+    node_id: str = Field(..., min_length=1, description="Verified Tier-4 Module or Tier-5 Subtopic ID")
+    node_title: str = Field(..., min_length=1, description="Verified title of the curriculum node")
+    breadcrumb: str = Field(..., min_length=1, description="Verified hierarchy breadcrumb (Subject > Module [> Topic])")
+    source_type: Literal["syllabus_text", "topic_note", "practice_question"] = Field(
+        default="syllabus_text",
+        description="Origin source category: syllabus_text, topic_note, or practice_question",
+    )
+    excerpt: str = Field(..., min_length=1, description="Exact verbatim excerpt from the verified source")
+    relevance_score: float = Field(default=1.0, ge=0.0, description="Deterministic retrieval relevance score")
+
+    # Backward-compatible fields preserved for existing consumers & tests
+    leaf_id: Optional[str] = Field(default=None, description="Node ID alias for Tier-5/Tier-4 compatibility")
+    authority: Optional[Literal["official_syllabus", "personal_note", "practice_question"]] = Field(
+        default=None, description="Provenance category alias"
     )
     source_page: Optional[int] = Field(
         default=None, description="1-based page number if supported by official syllabus"
     )
     citation_label: str = Field(
-        ..., description="Human-readable citation label (e.g. 'Syllabus Excerpt (p. 4)' or 'Personal Note')"
+        default="", description="Human-readable citation label (e.g. 'Syllabus Excerpt (p. 4)' or 'My Note')"
     )
     source_quote: str = Field(
-        ..., description="Exact verbatim substring quotation from the source evidence"
+        default="", description="Verbatim quote alias matching excerpt"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_and_canonical_fields(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        d = dict(data)
+        # Reconcile node_id <-> leaf_id
+        if not d.get("node_id") and d.get("leaf_id"):
+            d["node_id"] = d["leaf_id"]
+        if not d.get("leaf_id") and d.get("node_id"):
+            d["leaf_id"] = d["node_id"]
+        # Reconcile excerpt <-> source_quote
+        if not d.get("excerpt") and d.get("source_quote"):
+            d["excerpt"] = d["source_quote"]
+        if not d.get("source_quote") and d.get("excerpt"):
+            d["source_quote"] = d["excerpt"]
+        # Reconcile source_type <-> authority
+        auth_to_src = {
+            "official_syllabus": "syllabus_text",
+            "personal_note": "topic_note",
+            "practice_question": "practice_question",
+        }
+        src_to_auth = {
+            "syllabus_text": "official_syllabus",
+            "topic_note": "personal_note",
+            "practice_question": "practice_question",
+        }
+        if not d.get("source_type") and d.get("authority") in auth_to_src:
+            d["source_type"] = auth_to_src[d["authority"]]
+        if not d.get("authority"):
+            st = d.get("source_type", "syllabus_text")
+            d["authority"] = src_to_auth.get(st, "official_syllabus")
+        # Populate node_title / breadcrumb defaults for legacy StudyCitation constructors
+        if not d.get("node_title"):
+            d["node_title"] = d.get("citation_label") or d.get("node_id") or "Topic"
+        if not d.get("breadcrumb"):
+            d["breadcrumb"] = d.get("citation_label") or d.get("node_title") or "Syllabus"
+        if not d.get("citation_label"):
+            st = d.get("source_type", "syllabus_text")
+            pg = d.get("source_page")
+            if st == "topic_note":
+                d["citation_label"] = "Personal Note"
+            elif st == "practice_question":
+                d["citation_label"] = "PYQ Rubric"
+            elif pg:
+                d["citation_label"] = f"Syllabus Excerpt (p. {pg})"
+            else:
+                d["citation_label"] = "Syllabus Excerpt"
+        return d
+
+
+# Backward-compatible alias
+StudyCitation = SyllabusCitationItem
 
 
 class GroundedStudyAnswer(BaseModel):
@@ -1383,11 +1449,22 @@ class GroundedStudyAnswer(BaseModel):
         ..., description="Verified grounding status of the answer"
     )
     answer_markdown: str = Field(
-        ..., description="Explanation or answer text formatted in GitHub-flavored Markdown"
+        ..., description="Explanation or answer text formatted in GitHub-flavored Markdown with inline [n] citations"
     )
-    citations: List[StudyCitation] = Field(
-        default_factory=list, description="Verified source citations supporting the claims"
+    citations: List[SyllabusCitationItem] = Field(
+        default_factory=list, description="Ordered verified source citations where [n] resolves to citations[n-1]"
     )
+    generation_mode: Literal["llm", "deterministic_fallback"] = Field(
+        default="deterministic_fallback",
+        description="Whether the answer was synthesized by the LLM or deterministic extractive fallback",
+    )
+    suggested_followups: List[str] = Field(
+        default_factory=list,
+        description="Grounded follow-up study questions derived from enrolled syllabus topics",
+    )
+
+
+AssistantAskResponse = GroundedStudyAnswer
 
 
 class StudyAssistantRequest(BaseModel):
@@ -1395,8 +1472,32 @@ class StudyAssistantRequest(BaseModel):
     model_config = ConfigDict(strict=False, extra="forbid")
 
     question: str = Field(..., min_length=1, max_length=2000, description="Natural-language study question")
-    leaf_id: Optional[str] = Field(default=None, description="Optional Tier-5 leaf identifier to scope retrieval")
-    subject_id: Optional[str] = Field(default=None, description="Optional Tier-3 subject identifier to scope retrieval")
+    leaf_id: Optional[str] = Field(default=None, max_length=128, description="Optional Tier-5 leaf identifier to scope retrieval")
+    subject_id: Optional[str] = Field(default=None, max_length=128, description="Optional Tier-3 subject identifier to scope retrieval")
+    focus_node_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="Optional verified Tier-4 Module or Tier-5 Subtopic ID to boost/focus contextual retrieval",
+    )
+
+    @field_validator("question")
+    @classmethod
+    def validate_question_non_blank(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("question must not be empty or whitespace only")
+        return s
+
+    @field_validator("leaf_id", "subject_id", "focus_node_id")
+    @classmethod
+    def normalize_optional_id(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+AssistantAskRequest = StudyAssistantRequest
 
 
 class StudyFlashcardResponse(BaseModel):

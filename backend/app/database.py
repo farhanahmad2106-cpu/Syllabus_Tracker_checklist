@@ -295,15 +295,36 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
                 except Exception:
                     pass
 
-            # Ensure SQLite FTS5 virtual table exists for local RAG retrieval
+            # Ensure SQLite FTS5 virtual table exists with Phase 19 Cycle B multi-source schema
             try:
+                fts_cols = {
+                    row[1]
+                    for row in conn.execute(text("PRAGMA table_info(syllabus_retrieval_fts)")).fetchall()
+                }
+                required_fts_cols = {
+                    "syllabus_id",
+                    "leaf_id",
+                    "node_tier",
+                    "source_type",
+                    "source_record_id",
+                    "hierarchy_breadcrumb",
+                    "title",
+                    "content",
+                    "source_page",
+                }
+                needs_recreate = bool(fts_cols) and not required_fts_cols.issubset(fts_cols)
+                if needs_recreate:
+                    conn.execute(text("DROP TABLE IF EXISTS syllabus_retrieval_fts"))
+                    conn.commit()
                 conn.execute(
                     text(
                         """
                         CREATE VIRTUAL TABLE IF NOT EXISTS syllabus_retrieval_fts USING fts5(
                             syllabus_id UNINDEXED,
                             leaf_id UNINDEXED,
+                            node_tier UNINDEXED,
                             source_type UNINDEXED,
+                            source_record_id UNINDEXED,
                             hierarchy_breadcrumb,
                             title,
                             content,
@@ -314,6 +335,19 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
                     )
                 )
                 conn.commit()
+                if needs_recreate:
+                    syl_ids = [
+                        r[0]
+                        for r in conn.execute(text("SELECT id FROM syllabi")).fetchall()
+                    ]
+                    if syl_ids:
+                        with Session(engine) as mig_session:
+                            for sid in syl_ids:
+                                try:
+                                    rebuild_syllabus_fts_index(mig_session, str(sid))
+                                except Exception:
+                                    pass
+                            mig_session.commit()
             except Exception:
                 pass
 
@@ -1230,15 +1264,34 @@ def upsert_subject_academic_plan(
 
 
 def ensure_fts_table(session: Session) -> None:
-    """Ensure syllabus_retrieval_fts virtual table exists in the active session's database."""
+    """Ensure syllabus_retrieval_fts virtual table exists with multi-source schema."""
     try:
+        fts_cols = {
+            row[1]
+            for row in session.execute(text("PRAGMA table_info(syllabus_retrieval_fts)")).fetchall()
+        }
+        required_cols = {
+            "syllabus_id",
+            "leaf_id",
+            "node_tier",
+            "source_type",
+            "source_record_id",
+            "hierarchy_breadcrumb",
+            "title",
+            "content",
+            "source_page",
+        }
+        if fts_cols and not required_cols.issubset(fts_cols):
+            session.execute(text("DROP TABLE IF EXISTS syllabus_retrieval_fts"))
         session.execute(
             text(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS syllabus_retrieval_fts USING fts5(
                     syllabus_id UNINDEXED,
                     leaf_id UNINDEXED,
+                    node_tier UNINDEXED,
                     source_type UNINDEXED,
+                    source_record_id UNINDEXED,
                     hierarchy_breadcrumb,
                     title,
                     content,
@@ -1253,7 +1306,7 @@ def ensure_fts_table(session: Session) -> None:
 
 
 def delete_syllabus_fts(session: Session, syllabus_id: str) -> None:
-    """Remove all indexed syllabus excerpts and personal notes for a syllabus from FTS5."""
+    """Remove all indexed syllabus excerpts, personal notes, and practice questions for a syllabus from FTS5."""
     ensure_fts_table(session)
     try:
         session.execute(
@@ -1264,14 +1317,57 @@ def delete_syllabus_fts(session: Session, syllabus_id: str) -> None:
         pass
 
 
+def _build_practice_question_fts_content(question: PracticeQuestion) -> str:
+    """Construct verbatim searchable text for a PracticeQuestion FTS entry."""
+    parts = [f"Question: {question.question_text.strip()}"]
+    if question.answer_notes and question.answer_notes.strip():
+        parts.append(f"Rubric / Solution: {question.answer_notes.strip()}")
+    if question.source_quote and question.source_quote.strip():
+        parts.append(f"Source: {question.source_quote.strip()}")
+    return "\n".join(parts)
+
+
+def _get_enrolled_fts_node_map(syllabus: HierarchicalSyllabus) -> dict[str, dict[str, Any]]:
+    """Map enrolled Tier-4 Module and Tier-5 Subtopic IDs to canonical FTS metadata."""
+    from backend.app.progress import is_subject_enrolled
+
+    node_meta: dict[str, dict[str, Any]] = {}
+    for yr in syllabus.years:
+        for sem in yr.semesters:
+            for subj in sem.subjects:
+                if not is_subject_enrolled(subj):
+                    continue
+                subj_title = f"{subj.code} - {subj.title}" if getattr(subj, "code", None) else subj.title
+                for mod in subj.modules:
+                    mod_breadcrumb = f"{subj_title} > {mod.title}"
+                    mod_title = f"{mod.module_number}: {mod.title}" if getattr(mod, "module_number", None) else mod.title
+                    node_meta[mod.id] = {
+                        "tier": 4,
+                        "title": mod_title,
+                        "breadcrumb": mod_breadcrumb,
+                        "subject_id": subj.id,
+                    }
+                    for top in mod.topics:
+                        top_breadcrumb = f"{subj_title} > {mod.title} > {top.title}"
+                        node_meta[top.id] = {
+                            "tier": 5,
+                            "title": top.title,
+                            "breadcrumb": top_breadcrumb,
+                            "subject_id": subj.id,
+                        }
+    return node_meta
+
+
 def rebuild_syllabus_fts_index(session: Session, syllabus_id: str) -> int:
     """
     Deterministically rebuild the FTS5 index for a syllabus from scratch.
     - Purges stale FTS rows for syllabus_id.
-    - Indexes enrolled Tier-5 leaves with breadcrumb context and verbatim source_text.
-    - Indexes student personal notes for enrolled leaves.
+    - Indexes enrolled Tier-4 modules and Tier-5 leaves with canonical breadcrumbs and verbatim source_text.
+    - Indexes student personal notes and practice questions for enrolled Tier-4/Tier-5 nodes.
     - Excludes unenrolled electives.
     """
+    from backend.app.progress import is_subject_enrolled
+
     ensure_fts_table(session)
     rec = get_syllabus_record(session, syllabus_id)
     if not rec:
@@ -1282,23 +1378,56 @@ def rebuild_syllabus_fts_index(session: Session, syllabus_id: str) -> int:
     raw_data = json.loads(rec.hierarchy_json)
     syllabus = HierarchicalSyllabus.model_validate(raw_data)
 
-    leaf_meta: dict[str, dict[str, Any]] = {}
+    node_meta: dict[str, dict[str, Any]] = {}
     total_indexed = 0
 
-    # Index official syllabus excerpts
+    # Index official syllabus Tier-4 modules and Tier-5 subtopics
     for yr in syllabus.years:
         for sem in yr.semesters:
             for subj in sem.subjects:
-                # Exclude unenrolled electives
-                if not getattr(subj, "is_enrolled", True):
+                # Exclude unenrolled / pending / excluded electives
+                if not is_subject_enrolled(subj):
                     continue
                 subj_title = f"{subj.code} - {subj.title}" if getattr(subj, "code", None) else subj.title
                 for mod in subj.modules:
-                    breadcrumb = f"{yr.title} > {sem.title} > {subj_title} > {mod.title}"
+                    mod_breadcrumb = f"{subj_title} > {mod.title}"
+                    mod_title = f"{mod.module_number}: {mod.title}" if getattr(mod, "module_number", None) else mod.title
+                    node_meta[mod.id] = {
+                        "tier": 4,
+                        "title": mod_title,
+                        "breadcrumb": mod_breadcrumb,
+                        "subject_id": subj.id,
+                    }
+                    topic_titles = ", ".join(t.title for t in mod.topics if t.title)
+                    mod_content = f"{mod_title}. Topics: {topic_titles}" if topic_titles else mod_title
+                    try:
+                        session.execute(
+                            text(
+                                """
+                                INSERT INTO syllabus_retrieval_fts(
+                                    syllabus_id, leaf_id, node_tier, source_type, source_record_id, hierarchy_breadcrumb, title, content, source_page
+                                ) VALUES (:syl_id, :leaf_id, '4', 'syllabus_excerpt', :source_record_id, :breadcrumb, :title, :content, '')
+                                """
+                            ),
+                            {
+                                "syl_id": syllabus_id,
+                                "leaf_id": mod.id,
+                                "source_record_id": mod.id,
+                                "breadcrumb": mod_breadcrumb,
+                                "title": mod_title,
+                                "content": mod_content,
+                            },
+                        )
+                        total_indexed += 1
+                    except Exception:
+                        pass
+
                     for top in mod.topics:
-                        leaf_meta[top.id] = {
+                        top_breadcrumb = f"{subj_title} > {mod.title} > {top.title}"
+                        node_meta[top.id] = {
+                            "tier": 5,
                             "title": top.title,
-                            "breadcrumb": breadcrumb,
+                            "breadcrumb": top_breadcrumb,
                             "subject_id": subj.id,
                         }
                         page_val = str(top.source_page) if getattr(top, "source_page", None) is not None else ""
@@ -1307,14 +1436,15 @@ def rebuild_syllabus_fts_index(session: Session, syllabus_id: str) -> int:
                                 text(
                                     """
                                     INSERT INTO syllabus_retrieval_fts(
-                                        syllabus_id, leaf_id, source_type, hierarchy_breadcrumb, title, content, source_page
-                                    ) VALUES (:syl_id, :leaf_id, 'syllabus_excerpt', :breadcrumb, :title, :content, :source_page)
+                                        syllabus_id, leaf_id, node_tier, source_type, source_record_id, hierarchy_breadcrumb, title, content, source_page
+                                    ) VALUES (:syl_id, :leaf_id, '5', 'syllabus_excerpt', :source_record_id, :breadcrumb, :title, :content, :source_page)
                                     """
                                 ),
                                 {
                                     "syl_id": syllabus_id,
                                     "leaf_id": top.id,
-                                    "breadcrumb": breadcrumb,
+                                    "source_record_id": top.id,
+                                    "breadcrumb": top_breadcrumb,
                                     "title": top.title,
                                     "content": top.source_text or top.title,
                                     "source_page": page_val,
@@ -1324,10 +1454,10 @@ def rebuild_syllabus_fts_index(session: Session, syllabus_id: str) -> int:
                         except Exception:
                             pass
 
-    # Index personal notes for enrolled leaves
+    # Index personal notes for enrolled nodes
     notes = get_all_syllabus_notes(session, syllabus_id)
     for note in notes:
-        meta = leaf_meta.get(note.leaf_id)
+        meta = node_meta.get(note.leaf_id)
         if not meta or not note.content.strip():
             continue
         try:
@@ -1335,16 +1465,48 @@ def rebuild_syllabus_fts_index(session: Session, syllabus_id: str) -> int:
                 text(
                     """
                     INSERT INTO syllabus_retrieval_fts(
-                        syllabus_id, leaf_id, source_type, hierarchy_breadcrumb, title, content, source_page
-                    ) VALUES (:syl_id, :leaf_id, 'student_note', :breadcrumb, :title, :content, '')
+                        syllabus_id, leaf_id, node_tier, source_type, source_record_id, hierarchy_breadcrumb, title, content, source_page
+                    ) VALUES (:syl_id, :leaf_id, :node_tier, 'student_note', :source_record_id, :breadcrumb, :title, :content, '')
                     """
                 ),
                 {
                     "syl_id": syllabus_id,
                     "leaf_id": note.leaf_id,
+                    "node_tier": str(meta["tier"]),
+                    "source_record_id": str(note.id) if note.id is not None else note.leaf_id,
                     "breadcrumb": meta["breadcrumb"],
                     "title": f"Note: {meta['title']}",
                     "content": note.content,
+                },
+            )
+            total_indexed += 1
+        except Exception:
+            pass
+
+    # Index practice questions for enrolled Tier-4 and Tier-5 nodes
+    questions = get_practice_questions(session, syllabus_id)
+    for q in questions:
+        meta = node_meta.get(q.node_id)
+        if not meta or not q.question_text.strip():
+            continue
+        q_title = f"{q.paper_label or 'Practice Question'}{f' ({q.exam_year})' if q.exam_year else ''}: {meta['title']}"
+        try:
+            session.execute(
+                text(
+                    """
+                    INSERT INTO syllabus_retrieval_fts(
+                        syllabus_id, leaf_id, node_tier, source_type, source_record_id, hierarchy_breadcrumb, title, content, source_page
+                    ) VALUES (:syl_id, :leaf_id, :node_tier, 'practice_question', :source_record_id, :breadcrumb, :title, :content, '')
+                    """
+                ),
+                {
+                    "syl_id": syllabus_id,
+                    "leaf_id": q.node_id,
+                    "node_tier": str(meta["tier"]),
+                    "source_record_id": q.id,
+                    "breadcrumb": meta["breadcrumb"],
+                    "title": q_title,
+                    "content": _build_practice_question_fts_content(q),
                 },
             )
             total_indexed += 1
@@ -1360,10 +1522,9 @@ def sync_topic_note_fts(
     leaf_id: str,
     content: str,
 ) -> None:
-    """Synchronize an updated or created topic note in FTS5."""
+    """Synchronize an updated or created topic note in FTS5 (only for enrolled nodes)."""
     ensure_fts_table(session)
     try:
-        # Delete prior note row in FTS
         session.execute(
             text(
                 "DELETE FROM syllabus_retrieval_fts WHERE syllabus_id = :syl_id AND leaf_id = :leaf_id AND source_type = 'student_note'"
@@ -1371,47 +1532,33 @@ def sync_topic_note_fts(
             {"syl_id": syllabus_id, "leaf_id": leaf_id},
         )
         if content.strip():
-            # Resolve breadcrumb from syllabus record
             rec = get_syllabus_record(session, syllabus_id)
             if rec:
                 raw_data = json.loads(rec.hierarchy_json)
                 syllabus = HierarchicalSyllabus.model_validate(raw_data)
-                breadcrumb = "Course Notes"
-                title = "Note"
-                found = False
-                for yr in syllabus.years:
-                    if found:
-                        break
-                    for sem in yr.semesters:
-                        if found:
-                            break
-                        for subj in sem.subjects:
-                            if not getattr(subj, "is_enrolled", True):
-                                continue
-                            for mod in subj.modules:
-                                for top in mod.topics:
-                                    if top.id == leaf_id:
-                                        subj_title = f"{subj.code} - {subj.title}" if getattr(subj, "code", None) else subj.title
-                                        breadcrumb = f"{yr.title} > {sem.title} > {subj_title} > {mod.title}"
-                                        title = f"Note: {top.title}"
-                                        found = True
-                                        break
-                session.execute(
-                    text(
-                        """
-                        INSERT INTO syllabus_retrieval_fts(
-                            syllabus_id, leaf_id, source_type, hierarchy_breadcrumb, title, content, source_page
-                        ) VALUES (:syl_id, :leaf_id, 'student_note', :breadcrumb, :title, :content, '')
-                        """
-                    ),
-                    {
-                        "syl_id": syllabus_id,
-                        "leaf_id": leaf_id,
-                        "breadcrumb": breadcrumb,
-                        "title": title,
-                        "content": content,
-                    },
-                )
+                node_meta = _get_enrolled_fts_node_map(syllabus)
+                meta = node_meta.get(leaf_id)
+                if meta:
+                    note_rec = get_topic_note(session, syllabus_id, leaf_id)
+                    src_id = str(note_rec.id) if (note_rec and note_rec.id is not None) else leaf_id
+                    session.execute(
+                        text(
+                            """
+                            INSERT INTO syllabus_retrieval_fts(
+                                syllabus_id, leaf_id, node_tier, source_type, source_record_id, hierarchy_breadcrumb, title, content, source_page
+                            ) VALUES (:syl_id, :leaf_id, :node_tier, 'student_note', :source_record_id, :breadcrumb, :title, :content, '')
+                            """
+                        ),
+                        {
+                            "syl_id": syllabus_id,
+                            "leaf_id": leaf_id,
+                            "node_tier": str(meta["tier"]),
+                            "source_record_id": src_id,
+                            "breadcrumb": meta["breadcrumb"],
+                            "title": f"Note: {meta['title']}",
+                            "content": content,
+                        },
+                    )
     except Exception:
         pass
 
@@ -1425,6 +1572,65 @@ def delete_topic_note_fts(session: Session, syllabus_id: str, leaf_id: str) -> N
                 "DELETE FROM syllabus_retrieval_fts WHERE syllabus_id = :syl_id AND leaf_id = :leaf_id AND source_type = 'student_note'"
             ),
             {"syl_id": syllabus_id, "leaf_id": leaf_id},
+        )
+    except Exception:
+        pass
+
+
+def sync_practice_question_fts(
+    session: Session,
+    syllabus_id: str,
+    question: PracticeQuestion,
+) -> None:
+    """Synchronize an updated or created PracticeQuestion in FTS5 (only for enrolled Tier-4/5 nodes)."""
+    ensure_fts_table(session)
+    try:
+        session.execute(
+            text(
+                "DELETE FROM syllabus_retrieval_fts WHERE syllabus_id = :syl_id AND source_record_id = :q_id AND source_type = 'practice_question'"
+            ),
+            {"syl_id": syllabus_id, "q_id": question.id},
+        )
+        if question.question_text.strip():
+            rec = get_syllabus_record(session, syllabus_id)
+            if rec:
+                raw_data = json.loads(rec.hierarchy_json)
+                syllabus = HierarchicalSyllabus.model_validate(raw_data)
+                node_meta = _get_enrolled_fts_node_map(syllabus)
+                meta = node_meta.get(question.node_id)
+                if meta:
+                    q_title = f"{question.paper_label or 'Practice Question'}{f' ({question.exam_year})' if question.exam_year else ''}: {meta['title']}"
+                    session.execute(
+                        text(
+                            """
+                            INSERT INTO syllabus_retrieval_fts(
+                                syllabus_id, leaf_id, node_tier, source_type, source_record_id, hierarchy_breadcrumb, title, content, source_page
+                            ) VALUES (:syl_id, :leaf_id, :node_tier, 'practice_question', :source_record_id, :breadcrumb, :title, :content, '')
+                            """
+                        ),
+                        {
+                            "syl_id": syllabus_id,
+                            "leaf_id": question.node_id,
+                            "node_tier": str(meta["tier"]),
+                            "source_record_id": question.id,
+                            "breadcrumb": meta["breadcrumb"],
+                            "title": q_title,
+                            "content": _build_practice_question_fts_content(question),
+                        },
+                    )
+    except Exception:
+        pass
+
+
+def delete_practice_question_fts(session: Session, syllabus_id: str, question_id: str) -> None:
+    """Delete a PracticeQuestion row from FTS5."""
+    ensure_fts_table(session)
+    try:
+        session.execute(
+            text(
+                "DELETE FROM syllabus_retrieval_fts WHERE syllabus_id = :syl_id AND source_record_id = :q_id AND source_type = 'practice_question'"
+            ),
+            {"syl_id": syllabus_id, "q_id": question_id},
         )
     except Exception:
         pass
@@ -1895,9 +2101,10 @@ def create_practice_question(
     session: Session,
     question: PracticeQuestion,
 ) -> PracticeQuestion:
-    """Persist a new practice question."""
+    """Persist a new practice question and sync FTS5 index."""
     session.add(question)
     session.flush()
+    sync_practice_question_fts(session, question.syllabus_id, question)
     return question
 
 
@@ -1906,12 +2113,13 @@ def update_practice_question(
     question: PracticeQuestion,
     **fields: Any,
 ) -> PracticeQuestion:
-    """Update fields on an existing practice question."""
+    """Update fields on an existing practice question and sync FTS5 index."""
     for key, value in fields.items():
         if hasattr(question, key):
             setattr(question, key, value)
     question.updated_at = datetime.now(timezone.utc)
     session.flush()
+    sync_practice_question_fts(session, question.syllabus_id, question)
     return question
 
 
@@ -1920,12 +2128,13 @@ def delete_practice_question(
     syllabus_id: str,
     question_id: str,
 ) -> bool:
-    """Delete a practice question if found."""
+    """Delete a practice question if found and remove from FTS5 index."""
     question = get_practice_question(session, syllabus_id, question_id)
     if not question:
         return False
     session.delete(question)
     session.flush()
+    delete_practice_question_fts(session, syllabus_id, question_id)
     return True
 
 

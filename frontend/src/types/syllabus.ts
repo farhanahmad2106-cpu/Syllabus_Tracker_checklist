@@ -612,25 +612,44 @@ export interface SyllabusComparisonResponse {
   compared_at: string;
 }
 
-export interface StudyCitation {
-  leaf_id: string;
-  authority: 'official_syllabus' | 'personal_note';
+export type CitationSourceType = 'syllabus_text' | 'topic_note' | 'practice_question';
+
+export interface SyllabusCitationItem {
+  tier: 4 | 5;
+  node_id: string;
+  node_title: string;
+  breadcrumb: string;
+  source_type: CitationSourceType;
+  excerpt: string;
+  relevance_score: number;
+  // Backward-compatible fields populated by backend:
+  leaf_id?: string;
+  authority?: 'official_syllabus' | 'personal_note' | 'practice_question';
   source_page?: number | null;
-  citation_label: string;
-  source_quote: string;
+  citation_label?: string;
+  source_quote?: string;
 }
+
+export type StudyCitation = SyllabusCitationItem;
 
 export interface GroundedStudyAnswer {
   answer_state: 'supported' | 'partial' | 'insufficient_evidence';
   answer_markdown: string;
-  citations: StudyCitation[];
+  citations: SyllabusCitationItem[];
+  generation_mode?: 'llm' | 'deterministic_fallback';
+  suggested_followups?: string[];
 }
+
+export type AssistantAskResponse = GroundedStudyAnswer;
 
 export interface StudyAssistantRequest {
   question: string;
   leaf_id?: string | null;
   subject_id?: string | null;
+  focus_node_id?: string | null;
 }
+
+export type AssistantAskRequest = StudyAssistantRequest;
 
 export interface StudyFlashcard {
   id: number;

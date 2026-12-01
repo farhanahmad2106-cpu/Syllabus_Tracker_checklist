@@ -560,12 +560,11 @@ def get_verified_syllabus(
     user_id = current_user.id if current_user else None
     rec = get_syllabus_record(session, syllabus_id, user_id=user_id)
     if not rec:
-        if not user_id and not settings.AUTH_REQUIRED:
-            rec = get_syllabus_record(session, syllabus_id)
-        if not rec:
-            raise SyllabusNotFoundError(syllabus_id)
-        if rec.user_id is not None and (not current_user or current_user.id != rec.user_id):
-            raise SyllabusNotFoundError(syllabus_id)
+        raise SyllabusNotFoundError(syllabus_id)
+    if rec.user_id is not None and (not current_user or current_user.id != rec.user_id):
+        raise SyllabusNotFoundError(syllabus_id)
+    if settings.AUTH_REQUIRED and not current_user:
+        raise SyllabusNotFoundError(syllabus_id)
     return rec
 
 
@@ -2619,12 +2618,11 @@ def compare_syllabi_analysis_endpoint(
 def ask_study_assistant_endpoint(
     syllabus_id: str,
     payload: StudyAssistantRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
     session: Session = Depends(get_db),
 ):
-    """Ask a natural-language question grounded in official syllabus excerpts and student notes."""
-    rec = get_syllabus_record(session, syllabus_id)
-    if not rec:
-        raise SyllabusNotFoundError(syllabus_id)
+    """Ask a natural-language question grounded in syllabus text, personal notes, and practice questions."""
+    get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
     return ask_study_assistant(session=session, syllabus_id=syllabus_id, request=payload)
 
 
