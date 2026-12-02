@@ -167,6 +167,7 @@ from backend.app.schemas import (
     PracticeQuestionResponse,
     PracticeQuestionSummary,
     PracticeQuestionUpdate,
+    ProgressReportCardResponse,
     ProgressSummary,
     RemediationDayPlan,
     RemediationGenerateRequest,
@@ -228,6 +229,7 @@ from backend.app.services.study_agenda import (
     compute_master_daily_agenda,
 )
 from backend.app.services.remediation_coach import generate_7day_remediation_plan
+from backend.app.services.report_card import build_semester_progress_report
 
 from backend.app.services.analytics import (
     compute_syllabus_analytics,
@@ -3593,4 +3595,90 @@ def toggle_remediation_task_endpoint(
         days=days,
         created_at=plan_record.created_at,
         updated_at=plan_record.updated_at,
+    )
+
+
+# =============================================================================
+# Phase 19 Cycle C: Semester Progress & Mastery Report Card Endpoints
+# =============================================================================
+
+
+def _sanitize_report_filename(syllabus_title: str, semester_label: Optional[str] = None) -> str:
+    """Build a deterministic, traversal-free Markdown attachment filename."""
+    clean_title = re.sub(r"[^a-zA-Z0-9_-]+", "-", (syllabus_title or "syllabus").strip()).strip("-_")
+    clean_title = re.sub(r"-{2,}", "-", clean_title)[:48].strip("-_") or "syllabus"
+    if semester_label:
+        clean_sem = re.sub(r"[^a-zA-Z0-9_-]+", "-", semester_label.strip()).strip("-_")
+        clean_sem = re.sub(r"-{2,}", "-", clean_sem)[:24].strip("-_")
+        if clean_sem:
+            return f"{clean_title}-{clean_sem}-progress-report.md"
+    return f"{clean_title}-progress-report.md"
+
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/report-card",
+    response_model=ProgressReportCardResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_progress_report_card_endpoint(
+    syllabus_id: str,
+    semester_id: Optional[str] = Query(default=None, max_length=128),
+    include_notes: bool = Query(default=False),
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """
+    Generate a read-only Academic Progress & Mastery Report Card in JSON + authoritative Markdown.
+    Enforces multi-tenant ownership, strict elective exclusion, and privacy-by-default notes.
+    """
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
+    user_id = current_user.id if current_user else rec.user_id
+    return build_semester_progress_report(
+        session=session,
+        syllabus_id=syllabus_id,
+        semester_id=semester_id.strip() if semester_id and semester_id.strip() else None,
+        include_notes=include_notes,
+        user_id=user_id,
+    )
+
+
+@app.get(
+    "/api/syllabus/{syllabus_id}/report-card/markdown",
+    status_code=status.HTTP_200_OK,
+)
+def download_progress_report_card_markdown_endpoint(
+    syllabus_id: str,
+    semester_id: Optional[str] = Query(default=None, max_length=128),
+    include_notes: bool = Query(default=False),
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """
+    Stream the authoritative Academic Progress & Mastery Report Card as a UTF-8 Markdown attachment.
+    Zero temporary files or external object storage are used.
+    """
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
+    user_id = current_user.id if current_user else rec.user_id
+    eff_sem_id = semester_id.strip() if semester_id and semester_id.strip() else None
+    report = build_semester_progress_report(
+        session=session,
+        syllabus_id=syllabus_id,
+        semester_id=eff_sem_id,
+        include_notes=include_notes,
+        user_id=user_id,
+    )
+
+    sem_label_for_name: Optional[str] = None
+    if eff_sem_id:
+        matched = next(
+            (s.semester_title for s in report.available_semesters if s.semester_id == eff_sem_id),
+            eff_sem_id,
+        )
+        sem_label_for_name = matched
+
+    filename = _sanitize_report_filename(report.syllabus_title, sem_label_for_name)
+    return Response(
+        content=report.markdown_content,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

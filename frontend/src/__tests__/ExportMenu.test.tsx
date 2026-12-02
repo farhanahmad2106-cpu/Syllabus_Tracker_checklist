@@ -271,4 +271,25 @@ describe('ExportMenu Component', () => {
       expect(api.revokeCalendarFeed).toHaveBeenCalledWith('syl_123');
     });
   });
+
+  it('invokes onOpenProgressReport when Progress & Mastery Report Card menu item is clicked', () => {
+    const onOpenProgressReport = vi.fn();
+    render(
+      <ExportMenu
+        syllabusId="syl_123"
+        syllabusTitle="Computer Networks"
+        onRestoreSuccess={vi.fn()}
+        onOpenProgressReport={onOpenProgressReport}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Export & Backup options/i }));
+    const reportBtn = screen.getByRole('menuitem', {
+      name: /Progress & Mastery Report Card \(PDF \/ MD\)\.\.\./i,
+    });
+    expect(reportBtn).toBeInTheDocument();
+    fireEvent.click(reportBtn);
+
+    expect(onOpenProgressReport).toHaveBeenCalledTimes(1);
+  });
 });

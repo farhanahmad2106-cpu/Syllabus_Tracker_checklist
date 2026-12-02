@@ -2196,3 +2196,166 @@ class RemediationTaskToggleRequest(BaseModel):
     model_config = ConfigDict(strict=False, extra="forbid")
 
     completed: bool = Field(..., description="Target completion status")
+
+
+# =============================================================================
+# Phase 19 Cycle C: Semester Progress & Mastery Report Card Schemas
+# =============================================================================
+
+
+class ReportSemesterOption(BaseModel):
+    """Available semester selector option within a syllabus report."""
+    model_config = ConfigDict(strict=False)
+
+    semester_id: str
+    semester_title: str
+    year_title: str
+    enrolled_subject_count: int = 0
+
+
+class ReportModuleRow(BaseModel):
+    """Module/Unit-level (Tier 4) completion metrics inside an enrolled subject."""
+    model_config = ConfigDict(strict=False)
+
+    module_id: str
+    module_number: Optional[str] = None
+    module_title: str
+    completed_leaves: int = 0
+    total_leaves: int = 0
+    mastery_percent: Optional[float] = Field(
+        default=None, description="Completed/total leaf percentage; null when module has 0 leaves"
+    )
+
+
+class ReportSubjectRow(BaseModel):
+    """Subject/Course-level (Tier 3) mastery, credit, and exam readiness breakdown."""
+    model_config = ConfigDict(strict=False)
+
+    subject_id: str
+    subject_code: Optional[str] = None
+    subject_title: str
+    is_elective: bool = False
+    is_lab: bool = False
+    effective_credits: Optional[float] = None
+    completed_leaves: int = 0
+    total_leaves: int = 0
+    mastery_percent: Optional[float] = Field(
+        default=None, description="Completed/total leaf percentage; null when subject has 0 leaves"
+    )
+    grade_scale: GradeScaleType = "10.0"
+    target_grade_points: Optional[float] = None
+    exam_readiness_percent: Optional[float] = None
+    exam_questions_solved: int = 0
+    exam_questions_total: int = 0
+    pyq_readiness_percent: Optional[float] = None
+    pyq_questions_solved: int = 0
+    pyq_questions_total: int = 0
+    modules: List[ReportModuleRow] = Field(default_factory=list)
+
+
+class ReportSemesterSection(BaseModel):
+    """Semester-level (Tier 2) progress and credit breakdown."""
+    model_config = ConfigDict(strict=False)
+
+    semester_id: str
+    year_title: str
+    semester_title: str
+    enrolled_subject_count: int = 0
+    total_enrolled_credits: float = 0.0
+    completed_credits: float = 0.0
+    completed_leaves: int = 0
+    total_leaves: int = 0
+    mastery_percent: Optional[float] = Field(
+        default=None, description="Sum of enrolled completed leaves / total enrolled leaves; null if 0 leaves"
+    )
+    projected_sgpa_10: Optional[float] = None
+    projected_sgpa_4: Optional[float] = None
+    subjects: List[ReportSubjectRow] = Field(default_factory=list)
+
+
+class ReportPersonalNoteItem(BaseModel):
+    """Authorized personal topic note entry included only when include_notes=true."""
+    model_config = ConfigDict(strict=False)
+
+    node_id: str
+    semester_title: str
+    subject_title: str
+    module_title: str
+    topic_title: str
+    content: str
+
+
+class ReportMockAttemptItem(BaseModel):
+    """Recent eligible mock exam attempt summary."""
+    model_config = ConfigDict(strict=False)
+
+    attempt_id: str
+    node_title: str
+    score_percent: float
+    total_questions: int
+    correct_count: int
+    partial_count: int
+    incorrect_count: int
+    completed_at: str
+
+
+class ReportSummaryKpis(BaseModel):
+    """Executive summary KPIs derived exclusively from enrolled curriculum and analytics."""
+    model_config = ConfigDict(strict=False)
+
+    overall_mastery_percent: Optional[float] = Field(
+        default=None, description="Null when 0 eligible enrolled leaves exist"
+    )
+    completed_enrolled_leaves: int = 0
+    total_enrolled_leaves: int = 0
+    enrolled_subject_count: int = 0
+    total_enrolled_credits: float = 0.0
+    completed_credits: float = 0.0
+    projected_gpa_10: Optional[float] = None
+    projected_gpa_4: Optional[float] = None
+    projected_gpa_status: Literal["complete", "partial", "unavailable"] = "unavailable"
+    projected_gpa_reason: Optional[str] = None
+    focus_hours: float = 0.0
+    focus_minutes: int = 0
+    focus_sessions_count: int = 0
+    focus_scope_label: str = "Selected syllabus"
+    current_streak_days: int = 0
+    longest_streak_days: int = 0
+    streak_scope_label: str = "Syllabus-wide"
+    sm2_due_count: int = 0
+    sm2_overdue_count: int = 0
+    sm2_mastered_count: int = 0
+    sm2_total_cards: int = 0
+    retention_health_percent: Optional[float] = Field(
+        default=None,
+        description="Explicitly null unless an authentic verified retention rate metric exists",
+    )
+    practice_readiness_percent: Optional[float] = None
+    practice_questions_solved: int = 0
+    practice_questions_total: int = 0
+    pyq_readiness_percent: Optional[float] = None
+    pyq_questions_solved: int = 0
+    pyq_questions_total: int = 0
+    mock_exam_average_percent: Optional[float] = None
+    mock_exam_latest_percent: Optional[float] = None
+    mock_exam_attempts_count: int = 0
+
+
+class ProgressReportCardResponse(BaseModel):
+    """Complete read-only Academic Progress & Mastery Report Card (JSON + authoritative Markdown)."""
+    model_config = ConfigDict(strict=False)
+
+    syllabus_id: str
+    syllabus_title: str
+    source_filename: str
+    generated_at: str
+    scope_label: str
+    semester_id: Optional[str] = None
+    available_semesters: List[ReportSemesterOption] = Field(default_factory=list)
+    summary_kpis: ReportSummaryKpis
+    semesters: List[ReportSemesterSection] = Field(default_factory=list)
+    recent_mock_attempts: List[ReportMockAttemptItem] = Field(default_factory=list)
+    personal_notes: List[ReportPersonalNoteItem] = Field(default_factory=list)
+    notes_included: bool = False
+    metric_availability: Dict[str, str] = Field(default_factory=dict)
+    markdown_content: str

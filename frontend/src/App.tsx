@@ -67,6 +67,9 @@ const SharedSyllabusView = React.lazy(() =>
 const RemindersSettingsModal = React.lazy(() =>
   import('./components/RemindersSettingsModal').then((m) => ({ default: m.RemindersSettingsModal }))
 );
+const ProgressReportModal = React.lazy(() =>
+  import('./components/ProgressReportModal').then((m) => ({ default: m.ProgressReportModal }))
+);
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { usePomodoroTimer } from './hooks/usePomodoroTimer';
 import { useSmartReminders } from './hooks/useSmartReminders';
@@ -184,6 +187,7 @@ export const DashboardApp: React.FC = () => {
   const [incomingSharedFile, setIncomingSharedFile] = useState<File | null>(null);
   const [incomingSharedUrl, setIncomingSharedUrl] = useState<string | null>(null);
   const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
+  const [isProgressReportOpen, setIsProgressReportOpen] = useState(false);
   const [activeDueRevisionsCount, setActiveDueRevisionsCount] = useState<number>(0);
 
   // Phase 15: Global Pomodoro Timer Hook
@@ -1074,6 +1078,7 @@ export const DashboardApp: React.FC = () => {
                       <ExportMenu
                         syllabusId={activeSyllabus.syllabus.id}
                         syllabusTitle={activeSyllabus.syllabus.title}
+                        onOpenProgressReport={() => setIsProgressReportOpen(true)}
                         onRestoreSuccess={(newId) => {
                           selectSyllabus(newId);
                           refreshList();
@@ -1103,6 +1108,7 @@ export const DashboardApp: React.FC = () => {
                       <ExportMenu
                         syllabusId={activeSyllabus.syllabus.id}
                         syllabusTitle={activeSyllabus.syllabus.title}
+                        onOpenProgressReport={() => setIsProgressReportOpen(true)}
                         onRestoreSuccess={(newId) => {
                           selectSyllabus(newId);
                           refreshList();
@@ -1265,6 +1271,7 @@ export const DashboardApp: React.FC = () => {
                     syllabiList={uniqueSyllabi.map((s) => ({ id: s.id, title: s.title }))}
                     onNavigateToCrossSyllabusNode={handleCrossSyllabusNavigate}
                     onOpenReminders={() => setIsRemindersModalOpen(true)}
+                    onOpenProgressReport={() => setIsProgressReportOpen(true)}
                     onStartFocus={(nodeId, nodeTitle, _estMins, targetSyllabusId) => {
                       pomodoroTimer.start(
                         nodeId,
@@ -1537,6 +1544,18 @@ export const DashboardApp: React.FC = () => {
             isOpen={isRemindersModalOpen}
             onClose={() => setIsRemindersModalOpen(false)}
             reminders={smartReminders}
+          />
+        )}
+      </React.Suspense>
+
+      {/* Phase 19 Cycle C: Semester Progress & Mastery Report Card Modal */}
+      <React.Suspense fallback={null}>
+        {isProgressReportOpen && activeSyllabus && (
+          <ProgressReportModal
+            isOpen={isProgressReportOpen}
+            onClose={() => setIsProgressReportOpen(false)}
+            syllabusId={activeSyllabus.syllabus.id}
+            syllabusTitle={activeSyllabus.syllabus.title}
           />
         )}
       </React.Suspense>

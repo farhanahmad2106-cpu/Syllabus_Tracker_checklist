@@ -503,7 +503,7 @@ def compute_syllabus_analytics(
                 subject_coverage.append(
                     SubjectCoverageItem(
                         subject_id=subj.id,
-                        subject_code=subj.code,
+                        subject_code=subj.code or "",
                         subject_title=subj.title,
                         is_lab=is_lab,
                         total_leaves=subj_total,

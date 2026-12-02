@@ -58,6 +58,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 18 — Cycle C: Syllabus Comparison, Transfer Credit Estimation & Prerequisite Gap Analyzer](#-phase-18--cycle-c-syllabus-comparison-transfer-credit-estimation--prerequisite-gap-analyzer)
 - [Phase 19 — Cycle A: AI Study Coach & 7-Day Personalized Remediation Plan Generator](#-phase-19--cycle-a-ai-study-coach--7-day-personalized-remediation-plan-generator)
 - [Phase 19 — Cycle B: Natural-Language Syllabus Q&A with Inline Citation Deep-Links](#-phase-19--cycle-b-natural-language-syllabus-qa-with-inline-citation-deep-links)
+- [Phase 19 — Cycle C: Exportable PDF & Markdown Semester Progress and Mastery Report Cards](#-phase-19--cycle-c-exportable-pdf--markdown-semester-progress-and-mastery-report-cards)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1800,6 +1801,32 @@ The upgraded FTS5 virtual table (`syllabus_retrieval_fts`) indexes and synchroni
 - **Backend Pytest Suite:** **344 passing tests** (including 16 tests in `backend/tests/test_study_assistant.py` covering multi-source FTS5 indexing & question CRUD sync, focus-node boosting/validation, pending/excluded elective blocking, deterministic fallback repeatability, citation pruning/renumbering, code-block preservation, prompt-injection fencing, multi-tenant isolation, and read-only leaf guarantees).
 - **Frontend Vitest Suite:** **278 passing tests** across 31 test files (including 11 tests in `frontend/src/__tests__/StudyAssistantDrawer.test.tsx`).
 - **Production Bundle Budget:** `StudyAssistantDrawer` chunk size is **21.61 kB** (strictly within the `512 kB` limit).
+
+---
+
+## 📄 Phase 19 — Cycle C: Exportable PDF & Markdown Semester Progress and Mastery Report Cards
+
+**Phase 19 — Cycle C** delivers stateless, in-memory **Academic Progress & Mastery Report Cards** enabling authenticated students (and guest workspaces when auth is optional) to preview, print/save as PDF, and export deterministic Markdown across all enrolled semesters or a single semester scope.
+
+### 🏛️ Canonical Read-Only Architecture
+
+- **Zero File Buckets & Zero Migrations:** Reports are computed strictly on demand in memory (`backend/app/services/report_card.py`) without persisting report files to external buckets or modifying database schemas.
+- **Read-Only Projection:** Generating, previewing, printing, or downloading a report never mutates `LeafCompletion`, revision schedules, focus logs, mock exams, or academic plans.
+- **Canonical 5-Tier & Elective Invariants:** Preserves `Year -> Semester -> Subject -> Module -> Subtopic Leaf` with leaf weight `1`, deduplicated leaf IDs, and strict exclusion of excluded/pending electives (`is_enrolled=False` or `enrollment_status in ('excluded', 'pending')`), even when historical completion or focus data exists.
+- **Multi-Tenant Ownership Enforcement:** Both `GET /api/syllabus/{syllabus_id}/report-card` and `GET /api/syllabus/{syllabus_id}/report-card/markdown` enforce `get_verified_syllabus` ownership checks (`404 Not Found` on unauthorized/cross-user requests).
+- **Honest Unavailable Semantics:** Zero-denominator percentages (`0` leaves, `0` practice questions, `0` PYQs, `0` mock attempts) and uncomputed SM-2 retention percentages return `null` / `Unavailable` / `Not attempted` / `Not tracked` rather than synthetic defaults.
+
+### 🔒 Notes Privacy & Safe Deterministic Export
+
+- **Excluded by Default:** `include_notes` defaults to `false` across backend endpoints and the modal toggle. Enabling it shows an explicit privacy warning banner and scopes personal `TopicNote` entries strictly to authorized enrolled nodes in the selected semester.
+- **Safe Markdown & Filename Sanitization:** `render_report_card_markdown()` escapes Markdown pipes (`|`), normalizes line breaks inside table cells, and neutralizes raw HTML brackets, while `_sanitize_report_filename()` and `sanitizeExportFilename()` guard against path traversal and control characters.
+- **Cross-Platform Delivery:** Supports web Blob download and Capacitor native share sheets via `exportAndShareFile`, alongside a dedicated `@media print` portal layout (`window.print()`) supporting multi-page Save as PDF without modal chrome.
+
+### 🧪 Verification & Quality Assurance
+
+- **Backend Pytest Suite:** **348 passing tests** (including 4 end-to-end tests in `backend/tests/test_report_card.py` covering tenant isolation, elective exclusion, semester scoping, 0-leaf null handling, notes privacy defaults, Markdown escaping, and read-only guarantees).
+- **Frontend Vitest Suite:** **286 passing tests** across 32 test files (including 7 tests in `frontend/src/__tests__/ProgressReportModal.test.tsx` and menu entry verification in `frontend/src/__tests__/ExportMenu.test.tsx`).
+- **Production Bundle Budget:** `ProgressReportModal` is lazy-loaded at **25.56 kB** (`24.96 KiB`), with largest bundle chunk at **304.62 kB** (`297.49 KiB`), within the `512 kB` limit.
 
 ---
 

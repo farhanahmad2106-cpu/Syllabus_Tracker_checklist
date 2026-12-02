@@ -1240,3 +1240,130 @@ export interface RemediationPlanResponse {
   created_at: string;
   updated_at: string;
 }
+
+// =========================================================================
+// Phase 19 Cycle C: Semester Progress & Mastery Report Card Interfaces
+// =========================================================================
+
+export interface ReportSemesterOption {
+  semester_id: string;
+  semester_title: string;
+  year_title: string;
+  enrolled_subject_count: number;
+}
+
+export interface ReportModuleRow {
+  module_id: string;
+  module_number?: string | null;
+  module_title: string;
+  completed_leaves: number;
+  total_leaves: number;
+  mastery_percent: number | null;
+}
+
+export interface ReportSubjectRow {
+  subject_id: string;
+  subject_code?: string | null;
+  subject_title: string;
+  is_elective: boolean;
+  is_lab: boolean;
+  effective_credits?: number | null;
+  completed_leaves: number;
+  total_leaves: number;
+  mastery_percent: number | null;
+  grade_scale: GradeScale;
+  target_grade_points?: number | null;
+  exam_readiness_percent?: number | null;
+  exam_questions_solved: number;
+  exam_questions_total: number;
+  pyq_readiness_percent?: number | null;
+  pyq_questions_solved: number;
+  pyq_questions_total: number;
+  modules: ReportModuleRow[];
+}
+
+export interface ReportSemesterSection {
+  semester_id: string;
+  year_title: string;
+  semester_title: string;
+  enrolled_subject_count: number;
+  total_enrolled_credits: number;
+  completed_credits: number;
+  completed_leaves: number;
+  total_leaves: number;
+  mastery_percent: number | null;
+  projected_sgpa_10?: number | null;
+  projected_sgpa_4?: number | null;
+  subjects: ReportSubjectRow[];
+}
+
+export interface ReportPersonalNoteItem {
+  node_id: string;
+  semester_title: string;
+  subject_title: string;
+  module_title: string;
+  topic_title: string;
+  content: string;
+}
+
+export interface ReportMockAttemptItem {
+  attempt_id: string;
+  node_title: string;
+  score_percent: number;
+  total_questions: number;
+  correct_count: number;
+  partial_count: number;
+  incorrect_count: number;
+  completed_at: string;
+}
+
+export interface ReportSummaryKpis {
+  overall_mastery_percent: number | null;
+  completed_enrolled_leaves: number;
+  total_enrolled_leaves: number;
+  enrolled_subject_count: number;
+  total_enrolled_credits: number;
+  completed_credits: number;
+  projected_gpa_10?: number | null;
+  projected_gpa_4?: number | null;
+  projected_gpa_status: 'complete' | 'partial' | 'unavailable';
+  projected_gpa_reason?: string | null;
+  focus_hours: number;
+  focus_minutes: number;
+  focus_sessions_count: number;
+  focus_scope_label: string;
+  current_streak_days: number;
+  longest_streak_days: number;
+  streak_scope_label: string;
+  sm2_due_count: number;
+  sm2_overdue_count: number;
+  sm2_mastered_count: number;
+  sm2_total_cards: number;
+  retention_health_percent?: number | null;
+  practice_readiness_percent?: number | null;
+  practice_questions_solved: number;
+  practice_questions_total: number;
+  pyq_readiness_percent?: number | null;
+  pyq_questions_solved: number;
+  pyq_questions_total: number;
+  mock_exam_average_percent?: number | null;
+  mock_exam_latest_percent?: number | null;
+  mock_exam_attempts_count: number;
+}
+
+export interface ProgressReportCardResponse {
+  syllabus_id: string;
+  syllabus_title: string;
+  source_filename: string;
+  generated_at: string;
+  scope_label: string;
+  semester_id?: string | null;
+  available_semesters: ReportSemesterOption[];
+  summary_kpis: ReportSummaryKpis;
+  semesters: ReportSemesterSection[];
+  recent_mock_attempts: ReportMockAttemptItem[];
+  personal_notes: ReportPersonalNoteItem[];
+  notes_included: boolean;
+  metric_availability: Record<string, string>;
+  markdown_content: string;
+}

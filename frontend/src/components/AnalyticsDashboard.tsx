@@ -41,6 +41,9 @@ const CurriculumMasteryMap = React.lazy(() =>
 const RemediationPlanModal = React.lazy(() =>
   import('./RemediationPlanModal').then((m) => ({ default: m.RemediationPlanModal }))
 );
+const ProgressReportModal = React.lazy(() =>
+  import('./ProgressReportModal').then((m) => ({ default: m.ProgressReportModal }))
+);
 import type {
   AcademicPlanResponse,
   DueRevisionItem,
@@ -79,6 +82,7 @@ interface AnalyticsDashboardProps {
   syllabiList?: Array<{ id: string; title: string }>;
   onNavigateToCrossSyllabusNode?: (syllabusId: string, nodeId: string) => void;
   onOpenReminders?: () => void;
+  onOpenProgressReport?: () => void;
 }
 
 
@@ -100,6 +104,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   syllabiList,
   onNavigateToCrossSyllabusNode,
   onOpenReminders,
+  onOpenProgressReport,
 }) => {
   const [dashboardTab, setDashboardTab] = useState<'overview' | 'map'>('overview');
   const [analytics, setAnalytics] = useState<SyllabusAnalytics | null>(null);
@@ -124,6 +129,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   const [isSyncingCalendar, setIsSyncingCalendar] = useState<boolean>(false);
   const [calendarSyncFeedback, setCalendarSyncFeedback] = useState<string | null>(null);
   const [isRemediationModalOpen, setIsRemediationModalOpen] = useState<boolean>(false);
+  const [isLocalReportModalOpen, setIsLocalReportModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (academicPlanProp) {
@@ -443,34 +449,52 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         </div>
       )}
 
-      {/* Top View Selector Tabs */}
-      <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-2" role="tablist" aria-label="Analytics Views">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={dashboardTab === 'overview'}
-          onClick={() => setDashboardTab('overview')}
-          className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
-            dashboardTab === 'overview'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <TrendingUp className="w-4 h-4" /> Overview & Velocity
-        </button>
+      {/* Top View Selector Tabs + Report Card Trigger */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
+        <div className="flex items-center gap-2" role="tablist" aria-label="Analytics Views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dashboardTab === 'overview'}
+            onClick={() => setDashboardTab('overview')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+              dashboardTab === 'overview'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <TrendingUp className="w-4 h-4" /> Overview & Velocity
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={dashboardTab === 'map'}
+            onClick={() => setDashboardTab('map')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+              dashboardTab === 'map'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Compass className="w-4 h-4 text-emerald-400" /> Curriculum Mastery Map
+          </button>
+        </div>
 
         <button
           type="button"
-          role="tab"
-          aria-selected={dashboardTab === 'map'}
-          onClick={() => setDashboardTab('map')}
-          className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
-            dashboardTab === 'map'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]'
-          }`}
+          data-testid="analytics-export-report-btn"
+          onClick={() => {
+            if (onOpenProgressReport) {
+              onOpenProgressReport();
+            } else {
+              setIsLocalReportModalOpen(true);
+            }
+          }}
+          className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
         >
-          <Compass className="w-4 h-4 text-emerald-400" /> Curriculum Mastery Map
+          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Export Report Card</span>
         </button>
       </div>
 
@@ -1675,6 +1699,18 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             syllabusTitle={syllabusTitle}
             onStartFocus={onStartFocus}
             onNavigateToNode={onNavigateToNode}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Phase 19 Cycle C: Fallback Report Modal when rendered standalone without App parent */}
+      {!onOpenProgressReport && isLocalReportModalOpen && (
+        <React.Suspense fallback={null}>
+          <ProgressReportModal
+            isOpen={isLocalReportModalOpen}
+            onClose={() => setIsLocalReportModalOpen(false)}
+            syllabusId={syllabusId}
+            syllabusTitle={syllabusTitle}
           />
         </React.Suspense>
       )}

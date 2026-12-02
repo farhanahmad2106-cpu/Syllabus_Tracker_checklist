@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Download,
   FileCode,
+  FileText,
   Printer,
   Upload,
   ChevronDown,
@@ -47,12 +48,14 @@ interface ExportMenuProps {
   syllabusId: string;
   syllabusTitle: string;
   onRestoreSuccess: (newSyllabusId: string) => void;
+  onOpenProgressReport?: () => void;
 }
 
 export const ExportMenu: React.FC<ExportMenuProps> = ({
   syllabusId,
   syllabusTitle,
   onRestoreSuccess,
+  onOpenProgressReport,
 }) => {
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [optionsModalOpen, setOptionsModalOpen] = useState<boolean>(false);
@@ -455,6 +458,27 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
           role="menu"
         >
           <div className="py-1">
+            {onOpenProgressReport && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenProgressReport();
+                }}
+                disabled={isExporting}
+                className="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-emerald-50 flex items-center gap-2.5 transition-colors cursor-pointer border-b border-gray-100"
+                role="menuitem"
+              >
+                <FileText className="w-4 h-4 text-emerald-600" />
+                <div>
+                  <div className="font-semibold text-gray-900">
+                    Progress &amp; Mastery Report Card (PDF / MD)...
+                  </div>
+                  <div className="text-[10px] text-gray-400">Semester analytics, GPA &amp; readiness report</div>
+                </div>
+              </button>
+            )}
+
             <button
               onClick={handleExportMarkdown}
               disabled={isExporting}

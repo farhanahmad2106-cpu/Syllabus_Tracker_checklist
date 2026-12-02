@@ -33,6 +33,7 @@ import type {
   PracticeQuestionCreate,
   PracticeQuestionListResponse,
   PracticeQuestionUpdate,
+  ProgressReportCardResponse,
   RemediationPlanResponse,
   ReviewRatingRequest,
   ReviewRatingResponse,
@@ -1522,4 +1523,57 @@ export async function toggleRemediationTask(
     }
   );
   return handleResponse<RemediationPlanResponse>(res);
+}
+
+// =========================================================================
+// Phase 19 Cycle C: Semester Progress & Mastery Report Card API
+// =========================================================================
+
+export async function fetchProgressReportCard(
+  syllabusId: string,
+  options?: { semesterId?: string; includeNotes?: boolean },
+  signal?: AbortSignal
+): Promise<ProgressReportCardResponse> {
+  const params = new URLSearchParams();
+  if (options?.semesterId) {
+    params.set('semester_id', options.semesterId);
+  }
+  params.set('include_notes', String(Boolean(options?.includeNotes)));
+  const qs = params.toString();
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/report-card?${qs}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<ProgressReportCardResponse>(res);
+}
+
+export async function fetchProgressReportCardMarkdown(
+  syllabusId: string,
+  options?: { semesterId?: string; includeNotes?: boolean },
+  signal?: AbortSignal
+): Promise<{ content: string; filename: string }> {
+  const params = new URLSearchParams();
+  if (options?.semesterId) {
+    params.set('semester_id', options.semesterId);
+  }
+  params.set('include_notes', String(Boolean(options?.includeNotes)));
+  const qs = params.toString();
+  const res = await fetch(
+    `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/report-card/markdown?${qs}`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  if (!res.ok) {
+    await handleResponse<unknown>(res);
+  }
+  const content = await res.text();
+  const disp = res.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || 'syllabus-progress-report.md';
+  return { content, filename };
 }

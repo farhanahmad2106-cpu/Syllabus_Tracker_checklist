@@ -216,3 +216,61 @@
   word-break: break-word;
 }
 
+/* Phase 19 Cycle C: Theme-independent multi-page Print / Save as PDF styles */
+@page {
+  margin: 14mm;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #09090b !important;
+  }
+
+  /* Hide interactive app shell & modal chrome when printing the report portal */
+  body.progress-report-printing > *:not(.progress-report-portal) {
+    display: none !important;
+  }
+
+  .progress-report-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #09090b !important;
+    font-size: 11pt !important;
+    line-height: 1.45 !important;
+  }
+
+  .progress-report-portal table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  .progress-report-portal thead {
+    display: table-header-group !important;
+  }
+
+  .progress-report-portal th,
+  .progress-report-portal td {
+    border: 1px solid #94a3b8 !important;
+    color: #09090b !important;
+    background: #ffffff !important;
+    padding: 6px 8px !important;
+  }
+
+  .progress-report-portal th {
+    background: #f1f5f9 !important;
+    font-weight: 700 !important;
+  }
+
+  .progress-report-portal .report-break-avoid {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}
+
