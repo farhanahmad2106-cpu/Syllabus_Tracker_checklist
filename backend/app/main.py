@@ -466,8 +466,14 @@ async def scraper_error_handler(request, exc: ScraperError):
 def get_health() -> Dict[str, Any]:
     """Lightweight application health check returning DB and extraction provider diagnostics."""
     is_prov_up, prov_name, prov_msg, available_models = check_provider_status()
-    is_ollama_up, ollama_models, ollama_msg = check_ollama_status()
-    preferred_model = get_preferred_model(ollama_models) if is_ollama_up else None
+    if settings.EXTRACTION_PROVIDER.lower() == "rule_based":
+        is_ollama_up = False
+        ollama_models: List[str] = []
+        ollama_msg = "Disabled in rule_based extraction mode."
+        preferred_model = None
+    else:
+        is_ollama_up, ollama_models, ollama_msg = check_ollama_status()
+        preferred_model = get_preferred_model(ollama_models) if is_ollama_up else None
 
     return {
         "status": "healthy",
@@ -519,21 +525,25 @@ def get_ready(session: Session = Depends(get_db)) -> Dict[str, Any]:
 def get_app_config() -> AppConfigResponse:
     """Return safe frontend configuration metadata without exposing secrets."""
     is_prov_up, prov_name, _, prov_models = check_provider_status()
-    is_ollama_up, ollama_models, _ = check_ollama_status()
-    active_model = (
-        settings.OPENAI_MODEL
-        if prov_name == "openai"
-        else (get_preferred_model(ollama_models) if is_ollama_up else None)
-    )
-
-    configured_model = (
-        settings.OPENAI_MODEL if settings.EXTRACTION_PROVIDER == "openai" else settings.OLLAMA_MODEL
-    )
+    if settings.EXTRACTION_PROVIDER.lower() == "rule_based":
+        is_ollama_up = False
+        active_model = "rule_based"
+        configured_model = "rule_based"
+    else:
+        is_ollama_up, ollama_models, _ = check_ollama_status()
+        active_model = (
+            settings.OPENAI_MODEL
+            if prov_name == "openai"
+            else (get_preferred_model(ollama_models) if is_ollama_up else None)
+        )
+        configured_model = (
+            settings.OPENAI_MODEL if settings.EXTRACTION_PROVIDER == "openai" else settings.OLLAMA_MODEL
+        )
 
     return AppConfigResponse(
         max_upload_size_bytes=settings.MAX_UPLOAD_SIZE_BYTES,
         max_upload_size_mib=settings.MAX_UPLOAD_SIZE_BYTES // (1024 * 1024),
-        allowed_extensions=[".pdf", ".docx", ".doc", ".txt"],
+        allowed_extensions=[".pdf", ".docx", ".doc", ".txt", ".md"],
         active_provider=settings.EXTRACTION_PROVIDER,
         configured_model=configured_model,
         active_model=active_model,
@@ -839,7 +849,7 @@ async def stream_upload_progress(
                 payload = initial_job.model_dump_json()
                 yield f"id: {event_id}\nevent: progress\ndata: {payload}\n\n"
                 event_id += 1
-                if initial_job.stage in {"completed", "failed", "cancelled"}:
+                if initial_job.stage in {"completed", "awaiting_enrollment", "failed", "cancelled"}:
                     return
 
             # 2. Stream updates with client disconnection checks
@@ -851,13 +861,13 @@ async def stream_upload_progress(
                     payload = snapshot.model_dump_json()
                     yield f"id: {event_id}\nevent: progress\ndata: {payload}\n\n"
                     event_id += 1
-                    if snapshot.stage in {"completed", "failed", "cancelled"}:
+                    if snapshot.stage in {"completed", "awaiting_enrollment", "failed", "cancelled"}:
                         break
                 except asyncio.TimeoutError:
                     if await request.is_disconnected():
                         break
                     curr = job_manager.get(job_id)
-                    if curr and curr.stage in {"completed", "failed", "cancelled"}:
+                    if curr and curr.stage in {"completed", "awaiting_enrollment", "failed", "cancelled"}:
                         payload = curr.model_dump_json()
                         yield f"id: {event_id}\nevent: progress\ndata: {payload}\n\n"
                         break
@@ -1043,8 +1053,13 @@ async def ingest_scrape_url(
 
 
 @app.get("/api/syllabus/{syllabus_id}/review", response_model=ParseReviewResponse)
-def get_syllabus_review_endpoint(syllabus_id: str, session: Session = Depends(get_db)):
+def get_syllabus_review_endpoint(
+    syllabus_id: str,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
     """Retrieve draft curriculum and detected elective courses for onboarding confirmation."""
+    get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
     return get_syllabus_review(session, syllabus_id)
 
 
@@ -1052,6 +1067,7 @@ def get_syllabus_review_endpoint(syllabus_id: str, session: Session = Depends(ge
 def finalize_enrollment_endpoint(
     syllabus_id: str,
     payload: FinalizeEnrollmentRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
     session: Session = Depends(get_db),
 ):
     """
@@ -1059,6 +1075,7 @@ def finalize_enrollment_endpoint(
     Validates subject IDs and elective groups, preserves leaf completion records,
     and returns the finalized active hierarchy.
     """
+    get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
     try:
         updated_syllabus = finalize_syllabus_enrollment(
             session=session,
@@ -1070,7 +1087,7 @@ def finalize_enrollment_endpoint(
         session.rollback()
         raise
 
-    rec = get_syllabus_record(session, syllabus_id)
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
     warnings = json.loads(str(rec.warnings_json)) if rec and rec.warnings_json else []
     completed_ids = get_completed_leaf_ids(session, syllabus_id)
     prog, node_prog = calculate_syllabus_progress(updated_syllabus, completed_ids)
@@ -1088,18 +1105,21 @@ def finalize_enrollment_endpoint(
 def update_enrollment_endpoint(
     syllabus_id: str,
     payload: FinalizeEnrollmentRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
     session: Session = Depends(get_db),
 ):
     """Update elective enrollment after initial finalization without losing completed progress."""
-    return finalize_enrollment_endpoint(syllabus_id, payload, session)
+    return finalize_enrollment_endpoint(syllabus_id, payload, current_user, session)
 
 
 @app.get("/api/syllabus/{syllabus_id}", response_model=SyllabusResponse)
-def get_syllabus(syllabus_id: str, session: Session = Depends(get_db)):
+def get_syllabus(
+    syllabus_id: str,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
     """Retrieve canonical syllabus hierarchy, completed leaves, and calculated progress."""
-    rec = get_syllabus_record(session, syllabus_id)
-    if not rec:
-        raise SyllabusNotFoundError(syllabus_id)
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
 
     raw_data = json.loads(str(rec.hierarchy_json))
     syllabus = HierarchicalSyllabus.model_validate(raw_data)
@@ -1121,12 +1141,11 @@ def get_syllabus(syllabus_id: str, session: Session = Depends(get_db)):
 def toggle_leaf(
     syllabus_id: str,
     payload: LeafToggleRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
     session: Session = Depends(get_db),
 ):
     """Idempotently update completion status of a single leaf subtopic."""
-    rec = get_syllabus_record(session, syllabus_id)
-    if not rec:
-        raise SyllabusNotFoundError(syllabus_id)
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
 
     syllabus = HierarchicalSyllabus.model_validate(json.loads(str(rec.hierarchy_json)))
     warnings = json.loads(str(rec.warnings_json)) if rec.warnings_json else []
@@ -1162,15 +1181,14 @@ def toggle_leaf(
 def toggle_branch(
     syllabus_id: str,
     payload: BulkToggleRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
     session: Session = Depends(get_db),
 ):
     """
     Atomically update completion status for all descendant leaves of any node
     (academic year, semester, subject, module, or whole syllabus).
     """
-    rec = get_syllabus_record(session, syllabus_id)
-    if not rec:
-        raise SyllabusNotFoundError(syllabus_id)
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
 
     syllabus = HierarchicalSyllabus.model_validate(json.loads(str(rec.hierarchy_json)))
     warnings = json.loads(str(rec.warnings_json)) if rec.warnings_json else []
@@ -1224,12 +1242,11 @@ def toggle_branch(
 def rename_syllabus(
     syllabus_id: str,
     payload: SyllabusRenameRequest,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
     session: Session = Depends(get_db),
 ):
     """Update user-editable syllabus title metadata."""
-    rec = get_syllabus_record(session, syllabus_id)
-    if not rec:
-        raise SyllabusNotFoundError(syllabus_id)
+    get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
 
     try:
         updated_rec = update_syllabus_title(session, syllabus_id, payload.title)
@@ -1253,10 +1270,15 @@ def rename_syllabus(
 
 
 @app.delete("/api/syllabus/{syllabus_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_syllabus(syllabus_id: str, session: Session = Depends(get_db)):
+def remove_syllabus(
+    syllabus_id: str,
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
     """Delete a syllabus and its completion records transactionally."""
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
     try:
-        delete_syllabus(session, syllabus_id)
+        delete_syllabus(session, syllabus_id, user_id=rec.user_id)
         session.commit()
     except Exception:
         session.rollback()

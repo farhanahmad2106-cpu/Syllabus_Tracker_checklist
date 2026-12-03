@@ -19,6 +19,7 @@ import {
   uploadSyllabusFile,
 } from '../lib/api';
 import {
+  DEFAULT_USER_ID,
   deleteCachedSyllabus,
   enqueueMutation,
   getAllCachedSyllabi,
@@ -44,7 +45,15 @@ import type {
   UploadProgress,
 } from '../types/syllabus';
 
-export function useSyllabus() {
+export interface UseSyllabusOptions {
+  userId?: string | null;
+  onOfflineMutationEnqueued?: () => void;
+}
+
+export function useSyllabus(options?: UseSyllabusOptions) {
+  const effectiveUserId = options?.userId || DEFAULT_USER_ID;
+  const onOfflineMutationEnqueuedRef = useRef(options?.onOfflineMutationEnqueued);
+  onOfflineMutationEnqueuedRef.current = options?.onOfflineMutationEnqueued;
   const [syllabi, setSyllabi] = useState<SyllabusSummary[]>([]);
   const [activeSyllabus, setActiveSyllabus] = useState<SyllabusResponse | null>(null);
   const [pacingData, setPacingData] = useState<Record<string, PacingMetrics>>({});
@@ -114,7 +123,7 @@ export function useSyllabus() {
       console.error('Failed to load syllabi list:', err);
       // Offline fallback: load cached syllabi from IndexedDB
       try {
-        const cached = await getAllCachedSyllabi();
+        const cached = await getAllCachedSyllabi(effectiveUserId);
         if (cached.length > 0) {
           const summaries: SyllabusSummary[] = cached.map((c) => ({
             id: c.data.syllabus.id,
@@ -133,7 +142,7 @@ export function useSyllabus() {
         console.warn('Failed to load cached syllabi:', cacheErr);
       }
     }
-  }, []);
+  }, [effectiveUserId]);
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -163,6 +172,28 @@ export function useSyllabus() {
     }
   }, []);
 
+  const prevEffectiveUserIdRef = useRef<string>(effectiveUserId);
+  useEffect(() => {
+    if (prevEffectiveUserIdRef.current !== effectiveUserId) {
+      prevEffectiveUserIdRef.current = effectiveUserId;
+      activeSyllabusIdRef.current = null;
+      setActiveSyllabus(null);
+      setSyllabi([]);
+      setPacingData({});
+      setNoteLeafIds(new Set());
+      setResourceCounts({});
+      setQuestionCounts({});
+      setSyllabusNotes([]);
+      setSyllabusResources([]);
+      setActiveNoteLeaf(null);
+      setActiveResourceNode(null);
+      setReviewData(null);
+      setShowElectiveModal(false);
+      setError(null);
+      refreshList();
+    }
+  }, [effectiveUserId, refreshList]);
+
   useEffect(() => {
     refreshList();
     refreshHealth();
@@ -176,7 +207,7 @@ export function useSyllabus() {
     // 1. Immediately hydrate from IndexedDB cache if available
     let hasCached = false;
     try {
-      const cached = await getCachedSyllabus(id);
+      const cached = await getCachedSyllabus(id, effectiveUserId);
       if (cached && activeSyllabusIdRef.current === id) {
         setActiveSyllabus(cached.data);
         if (cached.pacing) setPacingData(cached.pacing);
@@ -215,7 +246,7 @@ export function useSyllabus() {
       await refreshNotesAndResources(id);
 
       // Save fresh snapshot to IndexedDB cache
-      saveSyllabusSnapshot(data, { pacing: loadedPacing }).catch(() => {});
+      saveSyllabusSnapshot(data, { userId: effectiveUserId, pacing: loadedPacing }).catch(() => {});
     } catch (err) {
       if (!hasCached) {
         setError(err instanceof Error ? err.message : 'Failed to load syllabus');
@@ -227,7 +258,7 @@ export function useSyllabus() {
     } finally {
       setIsLoading(false);
     }
-  }, [refreshNotesAndResources]);
+  }, [effectiveUserId, refreshNotesAndResources]);
 
   const [activeUploadController, setActiveUploadController] = useState<AbortController | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -401,23 +432,25 @@ export function useSyllabus() {
     setActiveSyllabus(optimisticData);
 
     // Save optimistic state to offline storage
-    saveSyllabusSnapshot(optimisticData, { pacing: pacingData }).catch(() => {});
+    saveSyllabusSnapshot(optimisticData, { userId: effectiveUserId, pacing: pacingData }).catch(() => {});
 
     setIsMutating(true);
     try {
       const updated = await toggleLeaf(prev.syllabus.id, leafId, isCompleted);
       setActiveSyllabus(updated);
-      saveSyllabusSnapshot(updated, { pacing: pacingData }).catch(() => {});
+      saveSyllabusSnapshot(updated, { userId: effectiveUserId, pacing: pacingData }).catch(() => {});
       await refreshList();
       await refreshPacing(prev.syllabus.id);
     } catch (err) {
       // Offline fallback: enqueue to local outbox instead of rolling back
       try {
         await enqueueMutation({
+          userId: effectiveUserId,
           syllabusId: prev.syllabus.id,
           type: 'TOGGLE_LEAF',
           payload: { leafId, isCompleted },
         });
+        onOfflineMutationEnqueuedRef.current?.();
       } catch (storageErr) {
         // Rollback only if local storage failed
         setActiveSyllabus(prev);
@@ -426,7 +459,7 @@ export function useSyllabus() {
     } finally {
       setIsMutating(false);
     }
-  }, [activeSyllabus, pacingData, refreshList, refreshPacing]);
+  }, [activeSyllabus, effectiveUserId, pacingData, refreshList, refreshPacing]);
 
   const handleToggleBranch = useCallback(async (nodeId: string, isCompleted: boolean) => {
     if (!activeSyllabus) return;
@@ -452,22 +485,24 @@ export function useSyllabus() {
     };
     setActiveSyllabus(optimisticData);
 
-    saveSyllabusSnapshot(optimisticData, { pacing: pacingData }).catch(() => {});
+    saveSyllabusSnapshot(optimisticData, { userId: effectiveUserId, pacing: pacingData }).catch(() => {});
 
     setIsMutating(true);
     try {
       const updated = await toggleBranch(prev.syllabus.id, nodeId, isCompleted);
       setActiveSyllabus(updated);
-      saveSyllabusSnapshot(updated, { pacing: pacingData }).catch(() => {});
+      saveSyllabusSnapshot(updated, { userId: effectiveUserId, pacing: pacingData }).catch(() => {});
       await refreshList();
       await refreshPacing(prev.syllabus.id);
     } catch (err) {
       try {
         await enqueueMutation({
+          userId: effectiveUserId,
           syllabusId: prev.syllabus.id,
           type: 'BULK_TOGGLE',
           payload: { nodeId, isCompleted },
         });
+        onOfflineMutationEnqueuedRef.current?.();
       } catch (storageErr) {
         setActiveSyllabus(prev);
         setError(err instanceof Error ? err.message : 'Failed to update branch completion');
@@ -475,7 +510,7 @@ export function useSyllabus() {
     } finally {
       setIsMutating(false);
     }
-  }, [activeSyllabus, pacingData, refreshList, refreshPacing]);
+  }, [activeSyllabus, effectiveUserId, pacingData, refreshList, refreshPacing]);
 
   const handleRename = useCallback(async (newTitle: string) => {
     if (!activeSyllabus) return;
@@ -492,22 +527,24 @@ export function useSyllabus() {
     try {
       const updated = await renameSyllabus(prev.syllabus.id, newTitle);
       setActiveSyllabus(updated);
-      saveSyllabusSnapshot(updated, { pacing: pacingData }).catch(() => {});
+      saveSyllabusSnapshot(updated, { userId: effectiveUserId, pacing: pacingData }).catch(() => {});
       await refreshList();
     } catch (err) {
       try {
         await enqueueMutation({
+          userId: effectiveUserId,
           syllabusId: prev.syllabus.id,
           type: 'RENAME_SYLLABUS',
           payload: { title: newTitle },
         });
-        saveSyllabusSnapshot(optimisticData, { pacing: pacingData }).catch(() => {});
+        onOfflineMutationEnqueuedRef.current?.();
+        saveSyllabusSnapshot(optimisticData, { userId: effectiveUserId, pacing: pacingData }).catch(() => {});
       } catch {
         setActiveSyllabus(prev);
         setError(err instanceof Error ? err.message : 'Failed to rename syllabus');
       }
     }
-  }, [activeSyllabus, pacingData, refreshList]);
+  }, [activeSyllabus, effectiveUserId, pacingData, refreshList]);
 
   const handleDelete = useCallback(async (syllabusId: string) => {
     try {
@@ -536,17 +573,19 @@ export function useSyllabus() {
     } catch (err) {
       try {
         await enqueueMutation({
+          userId: effectiveUserId,
           syllabusId: sId,
           type: 'SET_DEADLINE',
           payload,
         });
+        onOfflineMutationEnqueuedRef.current?.();
       } catch {
         const msg = err instanceof Error ? err.message : 'Failed to set deadline';
         setError(msg);
         throw err;
       }
     }
-  }, [activeSyllabus]);
+  }, [activeSyllabus, effectiveUserId]);
 
   const handleClearDeadline = useCallback(async (nodeId: string) => {
     const sId = activeSyllabus?.syllabus.id;
@@ -561,10 +600,12 @@ export function useSyllabus() {
     } catch (err) {
       try {
         await enqueueMutation({
+          userId: effectiveUserId,
           syllabusId: sId,
           type: 'CLEAR_DEADLINE',
           payload: { nodeId },
         });
+        onOfflineMutationEnqueuedRef.current?.();
         setPacingData((prev) => {
           const copy = { ...prev };
           delete copy[nodeId];
@@ -576,7 +617,7 @@ export function useSyllabus() {
         throw err;
       }
     }
-  }, [activeSyllabus]);
+  }, [activeSyllabus, effectiveUserId]);
 
   // Option-B: Drawer and modal actions
   const openNoteDrawer = useCallback((leafId: string, leafTitle: string) => {

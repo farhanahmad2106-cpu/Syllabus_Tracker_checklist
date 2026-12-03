@@ -98,6 +98,8 @@ def check_openai_status() -> Tuple[bool, List[str], str]:
 def check_provider_status() -> Tuple[bool, str, str, List[str]]:
     """Check the health and readiness of the currently active extraction provider."""
     provider = settings.EXTRACTION_PROVIDER.lower()
+    if provider == "rule_based":
+        return True, "rule_based", "Deterministic rule-based parser active.", ["rule_based"]
     if provider == "openai":
         is_up, models, msg = check_openai_status()
         return is_up, "openai", msg, models
@@ -435,9 +437,12 @@ def extract_curriculum(
 ) -> ExtractedCurriculum:
     """
     Unified extraction entrypoint:
-    Attempts LLM structured extraction via the configured provider (Ollama or OpenAI).
+    Attempts LLM structured extraction via the configured provider (Ollama or OpenAI),
+    or runs deterministic rule-based extraction directly when EXTRACTION_PROVIDER='rule_based'.
     If LLM extraction fails or is offline and allow_fallback=True, uses deterministic rule-based parsing.
     """
+    if settings.EXTRACTION_PROVIDER.lower() == "rule_based":
+        return extract_curriculum_rule_based(doc)
     try:
         return extract_curriculum_with_llm(doc, model_override=model_override)
     except Exception as e:

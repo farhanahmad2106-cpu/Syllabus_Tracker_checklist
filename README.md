@@ -67,6 +67,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Security and Privacy](#-security-and-privacy)
 - [Project Structure](#-project-structure)
 - [Testing and Quality Assurance](#-testing-and-quality-assurance)
+- [End-to-End Testing & Mobile Viewport Audit](#-end-to-end-testing--mobile-viewport-audit)
 - [Deployment](#-deployment)
 - [Troubleshooting](#-troubleshooting)
 - [Roadmap](#-roadmap)
@@ -2979,6 +2980,58 @@ npm run test
 ```
 
 > Use the actual scripts defined in `frontend/package.json`. A successful production build does not independently prove native runtime correctness or production integration.
+
+---
+
+## 🧪 End-to-End Testing & Mobile Viewport Audit
+
+Phase 20 adds deterministic headless Chromium Playwright end-to-end testing across desktop (`1440×900`) and mobile (`360×800`) viewports, validating real frontend-to-FastAPI integration, authentication/tenant isolation, offline IndexedDB synchronization, and responsive mobile layout geometry.
+
+### Architecture & Isolation Guarantees
+
+- **Isolated Backend Harness (`scripts/run_e2e_backend.py`):** Boots FastAPI on `127.0.0.1:8000` backed by a disposable temporary SQLite database directory (`syllabus_tracker_e2e_*`) with safety guards preventing access to development or production database files.
+- **Deterministic Extraction & Zero External Network Calls:** Runs with `EXTRACTION_PROVIDER=rule_based`, `ENVIRONMENT=test`, and `E2E_TESTING=1` so `.md`/`.txt` curriculum uploads complete deterministically without Ollama or OpenAI keys.
+- **Real JWT Auth + Test Token Shim:** Patches only Google OAuth ID-token signature verification inside E2E test mode to accept deterministic HS256-signed JWTs (`frontend/e2e/helpers/auth.ts`) while keeping `/api/auth/google`, `/api/auth/me`, `/api/auth/claim-legacy`, and SQLite tenant ownership checks live.
+- **Production Preview Frontend (`127.0.0.1:4173`):** Built with `VITE_API_BASE_URL=http://127.0.0.1:8000/api` and served via `vite preview`. Tests execute sequentially (`workers: 1`) to share the isolated SQLite instance without lock races.
+
+### Covered Test Suites
+
+| Spec File | Coverage |
+| --- | --- |
+| `frontend/e2e/syllabus-lifecycle.spec.ts` | `.md` upload, SSE completion, 5-tier tree expansion, leaf toggling & reload persistence, elective onboarding/updating (`update-enrollment`), sidebar rename/switching, delete cascade |
+| `frontend/e2e/auth-and-offline-sync.spec.ts` | Guest-to-authenticated login & `/api/auth/claim-legacy`, reload restoration (`/api/auth/me`), logout workspace clearing, cross-user & unauthenticated `404` isolation, offline IndexedDB `offline_outbox` queueing & reconnect replay, `503` retry recovery and `404` conflict recording |
+| `frontend/e2e/mobile-viewport-audit.spec.ts` | `360×800` touch-device audit across empty state, sidebar drawer, upload modal, curriculum tree, electives modal, Analytics, Daily Agenda, Study Coach, Report Card, and Mock Exam modal (`scrollWidth <= clientWidth`, touch target bounds, zero control clipping) |
+
+### Running Playwright Locally
+
+1. Install Chromium (first-time setup):
+
+```bash
+npx --prefix frontend playwright install chromium
+```
+
+2. Run the full suite (automatically starts the isolated FastAPI server and builds/serves `frontend/dist`):
+
+```bash
+npm --prefix frontend run test:e2e
+```
+
+3. Targeted runs, interactive debugger, and HTML report:
+
+```bash
+npm --prefix frontend run test:e2e:desktop
+npm --prefix frontend run test:e2e:mobile
+npm --prefix frontend run test:e2e:ui
+npx --prefix frontend playwright show-report frontend/playwright-report
+```
+
+> **Windows Notes:** `frontend/playwright.config.ts` automatically resolves `backend/venv/Scripts/python.exe` (override with `E2E_PYTHON` if needed). In Windows PowerShell 5.1, run commands separately or via `;` rather than `&&`. Set `PW_SKIP_BUILD=1` only if `frontend/dist` is already built with `VITE_API_BASE_URL=http://127.0.0.1:8000/api`.
+
+### Troubleshooting & CI Pipeline
+
+- **Port Conflicts (`8000` or `4173`):** Stop local `uvicorn` or `vite preview` processes before running `test:e2e`; `reuseExistingServer` is disabled to guarantee clean isolated state.
+- **Temporary SQLite Cleanup:** `scripts/run_e2e_backend.py` removes its temporary directory on graceful shutdown (`atexit`). If a run is force-killed on Windows, remove leftover `%TEMP%\syllabus_tracker_e2e_*` folders manually.
+- **GitHub Actions CI:** `.github/workflows/ci.yml` defines the `e2e-playwright-verify` job (gated on `backend-verify` and `frontend-verify`), installing Playwright Chromium with system dependencies, executing `npm --prefix frontend run test:e2e`, and uploading `playwright-e2e-report` (`frontend/playwright-report/` and `frontend/test-results/`).
 
 ---
 

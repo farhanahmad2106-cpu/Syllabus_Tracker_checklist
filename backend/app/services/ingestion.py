@@ -224,9 +224,11 @@ def process_ingestion_job(
         )
 
         content_hash = hashlib.sha256(file_bytes).hexdigest()
+        job_meta = job_manager.get(job_id)
+        job_user_id = job_meta.user_id if job_meta else None
         from backend.app.database import get_syllabus_by_hash
         with get_db_context() as session:
-            existing_rec = get_syllabus_by_hash(session, content_hash)
+            existing_rec = get_syllabus_by_hash(session, content_hash, user_id=job_user_id)
             syllabus_id = existing_rec.id if existing_rec else f"syl_{uuid.uuid4().hex[:12]}"
 
         canonical_syllabus, warnings = canonicalize_extracted_curriculum(
@@ -257,7 +259,6 @@ def process_ingestion_job(
 
         job_meta = job_manager.get(job_id)
         job_user_id = job_meta.user_id if job_meta else None
-
         with get_db_context() as session:
             save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash, user_id=job_user_id)
             completed_ids = get_completed_leaf_ids(session, canonical_syllabus.id)
@@ -472,9 +473,11 @@ def process_web_ingestion_job(
         )
 
         content_hash = hashlib.sha256(file_bytes).hexdigest()
+        job_meta = job_manager.get(job_id)
+        job_user_id = job_meta.user_id if job_meta else None
         from backend.app.database import get_syllabus_by_hash
         with get_db_context() as session:
-            existing_rec = get_syllabus_by_hash(session, content_hash)
+            existing_rec = get_syllabus_by_hash(session, content_hash, user_id=job_user_id)
             syllabus_id = existing_rec.id if existing_rec else f"syl_{uuid.uuid4().hex[:12]}"
 
         canonical_syllabus, warnings = canonicalize_extracted_curriculum(
@@ -513,7 +516,6 @@ def process_web_ingestion_job(
 
         job_meta = job_manager.get(job_id)
         job_user_id = job_meta.user_id if job_meta else None
-
         with get_db_context() as session:
             save_syllabus(session, canonical_syllabus, warnings=warnings, content_hash=content_hash, user_id=job_user_id)
             completed_ids = get_completed_leaf_ids(session, canonical_syllabus.id)

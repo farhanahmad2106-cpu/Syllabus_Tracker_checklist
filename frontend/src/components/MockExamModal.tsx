@@ -385,13 +385,13 @@ export const MockExamModal: React.FC<MockExamModalProps> = ({
     >
       <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl text-[var(--text-primary)] overflow-hidden my-auto">
         {/* Header Bar */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-400">
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/50 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="p-2 rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-400 shrink-0">
               <Clock className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className="text-xs uppercase tracking-wider font-semibold text-violet-600 dark:text-violet-400">
                   {stage === 'setup' && 'Exam Configuration'}
                   {stage === 'exam' && 'Active Timed Mock Exam'}
@@ -402,13 +402,13 @@ export const MockExamModal: React.FC<MockExamModalProps> = ({
                   {nodeTier === 'module' ? 'Tier-4 Module' : 'Tier-5 Subtopic'}
                 </span>
               </div>
-              <h2 className="text-base sm:text-lg font-bold truncate max-w-sm sm:max-w-md">
+              <h2 className="text-base sm:text-lg font-bold truncate">
                 {nodeTitle}
               </h2>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {stage === 'exam' && (
               <div
                 className={`flex items-center gap-2 px-3 py-1.5 rounded-xl font-mono text-sm font-bold border transition-colors ${
@@ -527,7 +527,7 @@ export const MockExamModal: React.FC<MockExamModalProps> = ({
                     <label className="text-xs font-semibold text-[var(--text-primary)]">
                       Question Count
                     </label>
-                    <div className="grid grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(['3', '5', '10', 'all'] as const).map((cnt) => (
                         <button
                           key={cnt}
@@ -560,7 +560,7 @@ export const MockExamModal: React.FC<MockExamModalProps> = ({
                         (~{questionCountSelect !== 'all' ? Math.round((timeLimitMinutes / parseInt(questionCountSelect, 10)) * 10) / 10 : 3} min / question)
                       </span>
                     </div>
-                    <div className="grid grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {[5, 15, 30, 45].map((mins) => (
                         <button
                           key={mins}

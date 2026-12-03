@@ -32,7 +32,7 @@ from backend.app.exceptions import DocumentParserError, FileValidationError
 logger = logging.getLogger(__name__)
 
 # Allowed extensions
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".doc"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".doc"}
 
 
 def clean_extracted_syllabus_text(raw_text: str) -> str:
@@ -443,11 +443,11 @@ def parse_uploaded_file(
     logger.info("upload.accepted filename=%s size_bytes=%d", filename, len(content_bytes))
     ext = validate_file_metadata(filename, len(content_bytes))
 
-    # Fast path for plain text: no disk I/O needed
-    if ext == ".txt":
-        logger.info("document.fast_path.started format=txt filename=%s", filename)
+    # Fast path for plain text / markdown: no disk I/O needed
+    if ext in {".txt", ".md"}:
+        logger.info("document.fast_path.started format=%s filename=%s", ext.lstrip("."), filename)
         doc = parse_txt_content(content_bytes, filename)
-        logger.info("document.fast_path.completed format=txt filename=%s text_len=%d", filename, len(doc.text))
+        logger.info("document.fast_path.completed format=%s filename=%s text_len=%d", ext.lstrip("."), filename, len(doc.text))
         return doc
 
     # Unique temporary folder and file to avoid collision across concurrent uploads

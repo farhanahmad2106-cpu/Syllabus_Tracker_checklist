@@ -29,7 +29,7 @@ interface FileUploadProps {
 }
 
 const MAX_SIZE_BYTES = 50 * 1024 * 1024; // 50 MiB
-const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.doc'];
+const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md', '.doc'];
 
 export const FileUpload: React.FC<FileUploadProps> = ({
   onUpload,
@@ -102,7 +102,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
     const ext = '.' + file.name.split('.').pop()?.toLowerCase();
     if (!ACCEPTED_EXTENSIONS.includes(ext)) {
-      setLocalError(`Unsupported format '${ext}'. Please upload a PDF, DOCX, DOC, or TXT syllabus.`);
+      setLocalError(`Unsupported format '${ext}'. Please upload a PDF, DOCX, DOC, TXT, or MD syllabus.`);
       return;
     }
 
@@ -347,7 +347,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.docx,.txt,.doc"
+              accept=".pdf,.docx,.txt,.md,.doc"
               onChange={handleFileChange}
               disabled={isUploading}
               className="hidden"
@@ -366,7 +366,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
                   or drag and drop your syllabus
                 </p>
                 <p className="text-xs text-gray-400 mt-1">
-                  Supports digital PDF, DOCX, DOC, and TXT (Max 50 MiB)
+                  Supports digital PDF, DOCX, DOC, TXT, and MD (Max 50 MiB)
                 </p>
               </div>
             </div>

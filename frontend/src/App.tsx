@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   BarChart2,
   Bell,
@@ -96,6 +96,9 @@ import type {
 
 
 export const DashboardApp: React.FC = () => {
+  const { user, isAuthenticated, unclaimedCount } = useAuth();
+  const refreshOfflineStatsRef = useRef<(() => Promise<void>) | null>(null);
+
   const {
     syllabi,
     activeSyllabus,
@@ -138,9 +141,13 @@ export const DashboardApp: React.FC = () => {
     openElectiveModal,
     closeElectiveModal,
     handleFinalizeEnrollment,
-  } = useSyllabus();
+  } = useSyllabus({
+    userId: user?.id,
+    onOfflineMutationEnqueued: () => {
+      refreshOfflineStatsRef.current?.();
+    },
+  });
 
-  const { user, isAuthenticated, unclaimedCount } = useAuth();
   const { theme, resolvedTheme, setTheme } = useTheme();
 
   const {
@@ -152,6 +159,7 @@ export const DashboardApp: React.FC = () => {
     triggerSync,
     resolveConflict,
     dismissError: dismissSyncError,
+    refreshStats: refreshOfflineStats,
   } = useOfflineSync({
     userId: user?.id,
     onSyncComplete: (syllabusIds) => {
@@ -162,13 +170,25 @@ export const DashboardApp: React.FC = () => {
     },
   });
 
+  refreshOfflineStatsRef.current = refreshOfflineStats;
+
+  const prevUnclaimedCountRef = useRef<number>(unclaimedCount);
+  useEffect(() => {
+    if (isAuthenticated && prevUnclaimedCountRef.current > 0 && unclaimedCount === 0) {
+      refreshList();
+    }
+    prevUnclaimedCountRef.current = unclaimedCount;
+  }, [isAuthenticated, unclaimedCount, refreshList]);
+
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState('');
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [targetNavNodeId, setTargetNavNodeId] = useState<string | null>(null);
@@ -297,10 +317,12 @@ export const DashboardApp: React.FC = () => {
       setAcademicPlanData(updated);
     } else {
       await enqueueMutation({
+        userId: user?.id,
         syllabusId: sylId,
         type: 'SAVE_ACADEMIC_PLAN',
         payload: { subjectId, plan },
       });
+      refreshOfflineStatsRef.current?.();
       // Optimistically update local state
       setAcademicPlanData((prev) => {
         if (!prev) return prev;
@@ -553,8 +575,8 @@ export const DashboardApp: React.FC = () => {
   return (
     <div className="h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col font-sans overflow-hidden transition-colors duration-200">
       {/* Top Navigation Bar */}
-      <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/90 backdrop-blur shrink-0 z-30 px-3 sm:px-4 lg:px-8 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-4 transition-colors">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/90 backdrop-blur shrink-0 z-30 px-3 sm:px-4 lg:px-8 py-2.5 sm:py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 sm:gap-4 transition-colors">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
           {/* Sidebar Drawer Toggle Button */}
           <button
             type="button"
@@ -563,7 +585,7 @@ export const DashboardApp: React.FC = () => {
             aria-expanded={isSidebarOpen}
             aria-controls="syllabus-sidebar"
             aria-label={isSidebarOpen ? 'Collapse sidebar drawer' : 'Expand sidebar drawer'}
-            className="p-2 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors focus:outline-hidden focus:ring-2 focus:ring-emerald-500/50 shrink-0"
+            className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-2 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors focus:outline-hidden focus:ring-2 focus:ring-emerald-500/50 shrink-0"
           >
             {isSidebarOpen ? (
               <PanelLeftClose className="w-5 h-5" />
@@ -606,7 +628,7 @@ export const DashboardApp: React.FC = () => {
         </div>
 
         {/* Right Actions: Mobile search, Theme selector, Diagnostic Badge, Refresh, Import */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 flex-wrap w-full sm:w-auto justify-start sm:justify-end min-w-0">
           {/* Mobile search trigger */}
           <button
             type="button"
@@ -770,7 +792,9 @@ export const DashboardApp: React.FC = () => {
             type="button"
             data-testid="import-syllabus-btn"
             onClick={() => setShowUploadModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white dark:text-gray-950 shadow-[0_0_15px_rgba(16,185,129,0.3)] transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-emerald-400"
+            aria-label="Import Syllabus"
+            title="Import Syllabus"
+            className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white dark:text-gray-950 shadow-[0_0_15px_rgba(16,185,129,0.3)] transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-emerald-400"
           >
             <Plus className="w-4 h-4" />
             <span className="hidden sm:inline">Import Syllabus</span>
@@ -781,7 +805,7 @@ export const DashboardApp: React.FC = () => {
             type="button"
             data-testid="user-auth-btn"
             onClick={() => setIsLoginModalOpen(true)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
+            className={`min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
               isAuthenticated
                 ? 'border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/20'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
@@ -853,7 +877,7 @@ export const DashboardApp: React.FC = () => {
         {/* Mobile Backdrop Overlay */}
         {isSidebarOpen && (
           <div
-            className="fixed inset-0 top-[57px] sm:top-[65px] z-20 bg-black/60 backdrop-blur-xs md:hidden"
+            className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs md:hidden"
             onClick={() => setIsSidebarOpen(false)}
             aria-hidden="true"
           />
@@ -863,12 +887,13 @@ export const DashboardApp: React.FC = () => {
         <aside
           id="syllabus-sidebar"
           aria-label="Document Navigation Sidebar"
-          className={`flex flex-col min-h-0 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] transition-all duration-300 ease-in-out motion-reduce:transition-none z-20 ${
-            // Mobile positioning: fixed drawer
-            'fixed md:static inset-y-0 left-0 top-[57px] sm:top-0 ' +
+          aria-hidden={!isSidebarOpen}
+          className={`flex flex-col min-h-0 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] transition-all duration-300 ease-in-out motion-reduce:transition-none z-40 md:z-20 ${
+            // Mobile positioning: fixed full-height drawer
+            'fixed md:static inset-y-0 left-0 ' +
             (isSidebarOpen
-              ? 'w-80 opacity-100 translate-x-0'
-              : '-translate-x-full md:translate-x-0 md:w-0 md:opacity-0 md:p-0 md:border-none pointer-events-none overflow-hidden')
+              ? 'w-80 max-w-[88vw] opacity-100 visible translate-x-0'
+              : 'w-80 -translate-x-full opacity-0 invisible md:translate-x-0 md:w-0 md:p-0 md:border-none pointer-events-none overflow-hidden')
           }`}
         >
           {/* Sidebar Header */}

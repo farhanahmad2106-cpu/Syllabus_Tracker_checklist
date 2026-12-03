@@ -332,13 +332,13 @@ export function subscribeUploadProgress(
 
   const startPollingFallback = () => {
     if (isClosed || pollingInterval) return;
-    pollingInterval = setInterval(async () => {
+    const pollOnce = async () => {
       try {
         const status = await pollJobStatus(jobId);
         if (isClosed) return;
         handlers.onProgress?.(status);
 
-        if (status.stage === 'completed' && status.result) {
+        if ((status.stage === 'completed' || status.stage === 'awaiting_enrollment') && status.result) {
           cleanup();
           handlers.onComplete?.(status.result);
         } else if (status.stage === 'failed') {
@@ -359,7 +359,9 @@ export function subscribeUploadProgress(
           cleanup();
         }
       }
-    }, 2000);
+    };
+    void pollOnce();
+    pollingInterval = setInterval(pollOnce, 500);
   };
 
   try {
@@ -372,7 +374,7 @@ export function subscribeUploadProgress(
         const data: UploadProgress = JSON.parse(e.data);
         handlers.onProgress?.(data);
 
-        if (data.stage === 'completed' && data.result) {
+        if ((data.stage === 'completed' || data.stage === 'awaiting_enrollment') && data.result) {
           cleanup();
           handlers.onComplete?.(data.result);
         } else if (data.stage === 'failed') {

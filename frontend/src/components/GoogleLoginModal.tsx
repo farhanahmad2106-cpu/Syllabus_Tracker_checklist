@@ -48,7 +48,7 @@ interface GoogleLoginModalProps {
 }
 
 export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onClose }) => {
-  const { loginWithGoogle, isAuthenticated, user, unclaimedCount, claimLegacy } = useAuth();
+  const { loginWithGoogle, logout, isAuthenticated, user, unclaimedCount, claimLegacy } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [manualToken, setManualToken] = useState<string>('');
@@ -273,6 +273,20 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
                   <span>Successfully claimed {legacyClaimSuccess} syllabus record(s)!</span>
                 </div>
               )}
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  data-testid="logout-btn"
+                  onClick={async () => {
+                    await logout();
+                    onClose();
+                  }}
+                  className="w-full min-h-[40px] py-2 px-3 text-xs font-semibold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/50 border border-red-200 dark:border-red-900/50 rounded-xl transition-colors cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              </div>
             </div>
           ) : (
             <>

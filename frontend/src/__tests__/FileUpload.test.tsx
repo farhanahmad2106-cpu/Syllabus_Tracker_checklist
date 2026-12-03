@@ -8,7 +8,7 @@ describe('FileUpload Component', () => {
     render(<FileUpload onUpload={onUpload} isUploading={false} />);
 
     expect(screen.getByText(/Click to upload/i)).toBeInTheDocument();
-    expect(screen.getByText(/Supports digital PDF, DOCX, DOC, and TXT/i)).toBeInTheDocument();
+    expect(screen.getByText(/Supports digital PDF, DOCX, DOC, TXT, and MD/i)).toBeInTheDocument();
   });
 
   it('rejects unsupported file extension immediately without triggering onUpload', () => {

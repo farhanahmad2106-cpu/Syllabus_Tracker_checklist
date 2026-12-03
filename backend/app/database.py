@@ -559,11 +559,13 @@ def get_syllabus_by_hash(
     content_hash: str,
     user_id: Optional[str] = None,
 ) -> Optional[SyllabusRecord]:
-    """Retrieve a syllabus record by its content hash with optional user ownership check."""
+    """Retrieve a syllabus record by its content hash scoped to the owner (or guest user_id IS NULL)."""
     eff_user_id = get_effective_user_id(user_id)
     stmt = select(SyllabusRecord).where(SyllabusRecord.content_hash == content_hash)
     if eff_user_id is not None:
         stmt = stmt.where(SyllabusRecord.user_id == eff_user_id)
+    else:
+        stmt = stmt.where(SyllabusRecord.user_id.is_(None))
     return session.scalars(stmt).first()
 
 
@@ -571,11 +573,13 @@ def list_syllabi_summaries(
     session: Session,
     user_id: Optional[str] = None,
 ) -> List[SyllabusSummary]:
-    """List all saved syllabi with their calculated progress totals, scoped to user_id if provided."""
+    """List saved syllabi scoped to authenticated user_id, or guest (user_id IS NULL) when unauthenticated."""
     eff_user_id = get_effective_user_id(user_id)
     query = select(SyllabusRecord)
     if eff_user_id is not None:
         query = query.where(SyllabusRecord.user_id == eff_user_id)
+    else:
+        query = query.where(SyllabusRecord.user_id.is_(None))
     records = session.scalars(
         query.order_by(SyllabusRecord.created_at.desc())
     ).all()

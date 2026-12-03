@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./data/syllabus_tracker.db"
 
     # Dual-provider LLM settings
-    EXTRACTION_PROVIDER: str = "ollama"  # "ollama" or "openai"
+    EXTRACTION_PROVIDER: str = "ollama"  # "ollama", "openai", or "rule_based"
 
     # Ollama settings
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434/v1"
@@ -119,8 +119,8 @@ class Settings(BaseSettings):
     @classmethod
     def validate_provider(cls, v: str) -> str:
         prov = v.strip().lower()
-        if prov not in {"ollama", "openai"}:
-            raise ValueError(f"Unsupported EXTRACTION_PROVIDER '{v}'. Must be 'ollama' or 'openai'.")
+        if prov not in {"ollama", "openai", "rule_based"}:
+            raise ValueError(f"Unsupported EXTRACTION_PROVIDER '{v}'. Must be 'ollama', 'openai', or 'rule_based'.")
         return prov
 
 

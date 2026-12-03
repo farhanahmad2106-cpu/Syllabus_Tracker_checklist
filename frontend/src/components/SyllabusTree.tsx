@@ -785,7 +785,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
       }`}
     >
       {/* Subject Header */}
-      <div className="flex items-center justify-between p-2.5 sm:p-3 bg-[var(--bg-surface-elevated)]/60 hover:bg-[var(--bg-surface-hover)] border-b border-[var(--border-subtle)] transition-colors">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2.5 sm:p-3 bg-[var(--bg-surface-elevated)]/60 hover:bg-[var(--bg-surface-hover)] border-b border-[var(--border-subtle)] transition-colors">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 flex-1">
           <button
             type="button"
@@ -1025,7 +1025,7 @@ const ModuleCard: React.FC<ModuleCardProps> = ({
       }`}
     >
       {/* Module Header */}
-      <div className="flex items-center justify-between p-2.5 bg-[var(--bg-surface-elevated)]/70 hover:bg-[var(--bg-surface-hover)] border-b border-[var(--border-hairline)] transition-colors">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2.5 bg-[var(--bg-surface-elevated)]/70 hover:bg-[var(--bg-surface-hover)] border-b border-[var(--border-hairline)] transition-colors">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 flex-1">
           <button
             type="button"
@@ -1268,7 +1268,7 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
           : 'hover:bg-[var(--bg-surface-hover)]'
       }`}
     >
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2">
       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
         <label
           htmlFor={checkboxId}
@@ -1307,8 +1307,8 @@ const TopicLeafRow: React.FC<TopicLeafRowProps> = ({
         )}
       </div>
 
-      {/* Modernized Compact Right-Aligned Action Cluster with accessible touch targets */}
-      <div className="shrink-0 ml-2 flex items-center gap-1 sm:gap-1.5">
+      {/* Modernized Compact Action Cluster with accessible touch targets */}
+      <div className="shrink-0 sm:ml-2 pl-6 sm:pl-0 flex flex-wrap items-center gap-1 sm:gap-1.5">
         {onOpenNote && (
           <button
             type="button"

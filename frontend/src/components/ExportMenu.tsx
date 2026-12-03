@@ -104,15 +104,24 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Close dropdown on outside click
+  // Close dropdown on outside click or Escape key
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const handleExportMarkdown = async () => {
@@ -420,7 +429,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
           type="button"
           onClick={() => setMenuOpen(!menuOpen)}
           disabled={isExporting}
-          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-gray-700 focus:outline-none cursor-pointer"
+          className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-gray-700 focus:outline-none cursor-pointer"
           aria-haspopup="true"
           aria-expanded={menuOpen}
           aria-label="Export & Backup options"
@@ -437,7 +446,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
         <button
           type="button"
           onClick={() => setOptionsModalOpen(true)}
-          className="p-1.5 text-gray-400 hover:text-gray-700 border-l border-gray-200 transition-colors cursor-pointer"
+          className="min-h-[44px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-1.5 text-gray-400 hover:text-gray-700 border-l border-gray-200 transition-colors cursor-pointer"
           title="Configure export contents"
           aria-label="Configure export options"
         >
@@ -454,7 +463,7 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
       {/* Dropdown Menu */}
       {menuOpen && (
         <div
-          className="absolute right-0 mt-2 w-60 rounded-lg shadow-lg bg-white ring-1 ring-black/5 divide-y divide-gray-100 z-50 focus:outline-none animate-in fade-in-50 zoom-in-95 duration-100"
+          className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-lg shadow-lg bg-white ring-1 ring-black/5 divide-y divide-gray-100 z-50 focus:outline-none animate-in fade-in-50 zoom-in-95 duration-100"
           role="menu"
         >
           <div className="py-1">
