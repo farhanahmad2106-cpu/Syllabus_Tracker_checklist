@@ -9,6 +9,14 @@ const config: CapacitorConfig = {
     cleartext: false,
   },
   plugins: {
+    SocialLogin: {
+      providers: {
+        google: true,
+        facebook: false,
+        apple: false,
+        twitter: false,
+      },
+    },
     StatusBar: {
       overlaysWebView: false,
     },

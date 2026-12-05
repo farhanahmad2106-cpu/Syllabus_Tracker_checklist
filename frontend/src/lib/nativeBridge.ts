@@ -680,3 +680,307 @@ export function registerIncomingShareListener(
     }
   };
 }
+
+// ============================================================================
+// Phase 21 Cycle A: Native Android Google Sign-In Bridge
+// ============================================================================
+
+export type NativeGoogleAuthErrorCode =
+  | 'CANCELLED'
+  | 'NO_ACCOUNT'
+  | 'PLAY_SERVICES_UNAVAILABLE'
+  | 'NETWORK_ERROR'
+  | 'MISSING_CLIENT_ID'
+  | 'OAUTH_CONFIG_ERROR'
+  | 'INIT_FAILED'
+  | 'MISSING_ID_TOKEN'
+  | 'UNSUPPORTED_PLATFORM'
+  | 'SIGN_IN_FAILED';
+
+/**
+ * Normalized error for native Android Google authentication operations.
+ * Never exposes raw native stack traces or credential tokens.
+ */
+export class NativeGoogleAuthError extends Error {
+  readonly code: NativeGoogleAuthErrorCode;
+  readonly isCancellation: boolean;
+
+  constructor(code: NativeGoogleAuthErrorCode, message: string) {
+    super(message);
+    this.name = 'NativeGoogleAuthError';
+    this.code = code;
+    this.isCancellation = code === 'CANCELLED';
+  }
+}
+
+/**
+ * Returns true strictly when running inside a native Android Capacitor shell.
+ */
+export function isNativeAndroid(): boolean {
+  return isNativePlatform() && getNativePlatform() === 'android';
+}
+
+/**
+ * Returns true when native Google Sign-In is supported on the active runtime.
+ * Scoped strictly to Android Capacitor; Web/PWA uses GIS and iOS preserves existing behavior.
+ */
+export function isNativeGoogleAuthSupported(): boolean {
+  return isNativeAndroid();
+}
+
+let initializedGoogleClientId: string | null = null;
+let googleInitPromise: Promise<void> | null = null;
+
+/**
+ * Reset cached native Google auth initialization state (used by unit tests).
+ */
+export function resetNativeGoogleAuthState(): void {
+  initializedGoogleClientId = null;
+  googleInitPromise = null;
+}
+
+async function loadSocialLoginPlugin() {
+  const mod = await import('@capgo/capacitor-social-login');
+  return mod.SocialLogin;
+}
+
+function extractErrorText(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message || err.name;
+  }
+  if (err && typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+    const parts = [obj.message, obj.errorMessage, obj.code].filter(
+      (v) => typeof v === 'string' || typeof v === 'number'
+    );
+    if (parts.length > 0) {
+      return parts.join(' ');
+    }
+  }
+  return typeof err === 'string' ? err : 'Unknown native authentication error';
+}
+
+function normalizeNativeGoogleAuthError(
+  err: unknown,
+  phase: 'init' | 'signin' = 'signin'
+): NativeGoogleAuthError {
+  if (err instanceof NativeGoogleAuthError) {
+    return err;
+  }
+
+  const rawText = extractErrorText(err);
+  const lower = rawText.toLowerCase();
+
+  let normalized: NativeGoogleAuthError;
+
+  if (
+    lower.includes('cancel') ||
+    lower.includes('dismissed') ||
+    lower.includes('user_cancelled')
+  ) {
+    normalized = new NativeGoogleAuthError('CANCELLED', 'Google Sign-In was cancelled.');
+  } else if (
+    lower.includes('client id is not set') ||
+    lower.includes('clientid is null') ||
+    lower.includes('missing_client_id')
+  ) {
+    normalized = new NativeGoogleAuthError(
+      'MISSING_CLIENT_ID',
+      'Google Sign-In is not configured for this build (missing Web OAuth Client ID).'
+    );
+  } else if (
+    lower.includes('developer_error') ||
+    lower.includes('apiexception: 10') ||
+    lower.includes('status code: 10') ||
+    lower.includes('[10]') ||
+    lower.includes('caller not whitelisted') ||
+    lower.includes('sha-1') ||
+    lower.includes('reauth failed') ||
+    /\b10:\s/.test(lower) ||
+    /\b16:\s/.test(lower)
+  ) {
+    normalized = new NativeGoogleAuthError(
+      'OAUTH_CONFIG_ERROR',
+      'Google Sign-In configuration mismatch. Verify the Android package name, SHA-1 fingerprint, and Web OAuth Client ID.'
+    );
+  } else if (
+    lower.includes('nocredentialexception') ||
+    lower.includes('no credentials available') ||
+    lower.includes('no account') ||
+    lower.includes('cannot find a matching credential')
+  ) {
+    normalized = new NativeGoogleAuthError(
+      'NO_ACCOUNT',
+      'No Google account was found on this device. Add a Google account in Android Settings and try again.'
+    );
+  } else if (
+    lower.includes('play services') ||
+    lower.includes('service_missing') ||
+    lower.includes('service_version_update_required') ||
+    lower.includes('service_disabled') ||
+    lower.includes('api_unavailable') ||
+    lower.includes('getcredentialunsupportedexception') ||
+    lower.includes('device is too old')
+  ) {
+    normalized = new NativeGoogleAuthError(
+      'PLAY_SERVICES_UNAVAILABLE',
+      'Google Play Services is unavailable or needs an update to sign in with Google.'
+    );
+  } else if (
+    lower.includes('network') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('unable to resolve host') ||
+    lower.includes('failed to connect') ||
+    lower.includes('offline')
+  ) {
+    normalized = new NativeGoogleAuthError(
+      'NETWORK_ERROR',
+      'Network error while contacting Google Sign-In. Check your internet connection and try again.'
+    );
+  } else if (phase === 'init') {
+    normalized = new NativeGoogleAuthError(
+      'INIT_FAILED',
+      'Unable to initialize native Google Sign-In on this device.'
+    );
+  } else {
+    normalized = new NativeGoogleAuthError(
+      'SIGN_IN_FAILED',
+      'Unable to complete Google Sign-In. Please try again.'
+    );
+  }
+
+  console.warn(`[SyllabusTracker:NativeBridge] Native Google auth (${normalized.code})`);
+  return normalized;
+}
+
+/**
+ * Lazily and idempotently initializes native Google Sign-In on Android.
+ * Safe no-op on Web/PWA and non-Android platforms.
+ */
+export async function initializeNativeGoogleAuth(clientId: string): Promise<void> {
+  if (!isNativeGoogleAuthSupported()) {
+    return;
+  }
+
+  const trimmedClientId = typeof clientId === 'string' ? clientId.trim() : '';
+  if (!trimmedClientId) {
+    throw new NativeGoogleAuthError(
+      'MISSING_CLIENT_ID',
+      'Google Sign-In is not configured for this build (missing Web OAuth Client ID).'
+    );
+  }
+
+  if (initializedGoogleClientId === trimmedClientId) {
+    return;
+  }
+
+  if (googleInitPromise) {
+    return googleInitPromise;
+  }
+
+  googleInitPromise = (async () => {
+    try {
+      const SocialLogin = await loadSocialLoginPlugin();
+      await SocialLogin.initialize({
+        google: {
+          webClientId: trimmedClientId,
+          mode: 'online',
+        },
+      });
+      initializedGoogleClientId = trimmedClientId;
+    } catch (err) {
+      initializedGoogleClientId = null;
+      throw normalizeNativeGoogleAuthError(err, 'init');
+    } finally {
+      googleInitPromise = null;
+    }
+  })();
+
+  return googleInitPromise;
+}
+
+/**
+ * Triggers the native Android Google Account Picker and returns a Google-signed OIDC ID token.
+ * Uses the Web Application OAuth Client ID as `webClientId` (`serverClientId`) so the
+ * backend `POST /api/auth/google` verifier validates the expected Web OAuth audience.
+ */
+export async function signInWithNativeGoogle(clientId: string): Promise<string> {
+  if (!isNativeGoogleAuthSupported()) {
+    throw new NativeGoogleAuthError(
+      'UNSUPPORTED_PLATFORM',
+      'Native Google Sign-In is only supported on Android.'
+    );
+  }
+
+  const trimmedClientId = typeof clientId === 'string' ? clientId.trim() : '';
+  if (!trimmedClientId) {
+    throw new NativeGoogleAuthError(
+      'MISSING_CLIENT_ID',
+      'Google Sign-In is not configured for this build (missing Web OAuth Client ID).'
+    );
+  }
+
+  await initializeNativeGoogleAuth(trimmedClientId);
+
+  try {
+    const SocialLogin = await loadSocialLoginPlugin();
+    const response = await SocialLogin.login({
+      provider: 'google',
+      options: {
+        style: 'standard',
+      },
+    });
+
+    const result = response?.result;
+    const idToken =
+      result && 'idToken' in result && typeof result.idToken === 'string'
+        ? result.idToken.trim()
+        : '';
+
+    if (!idToken) {
+      throw new NativeGoogleAuthError(
+        'MISSING_ID_TOKEN',
+        'Google Sign-In did not return an ID token. Please try again.'
+      );
+    }
+
+    return idToken;
+  } catch (err) {
+    throw normalizeNativeGoogleAuthError(err, 'signin');
+  }
+}
+
+/**
+ * Signs out of the native Google session on Android so subsequent logins present the
+ * account picker cleanly. Safe no-op on Web/PWA and resilient to uninitialized/signed-out states.
+ */
+export async function signOutNativeGoogle(clientId?: string): Promise<void> {
+  if (!isNativeGoogleAuthSupported()) {
+    return;
+  }
+
+  try {
+    const effectiveClientId =
+      (typeof clientId === 'string' ? clientId.trim() : '') ||
+      (typeof import.meta !== 'undefined' &&
+      typeof import.meta.env?.VITE_GOOGLE_CLIENT_ID === 'string'
+        ? import.meta.env.VITE_GOOGLE_CLIENT_ID.trim()
+        : '');
+
+    if (!initializedGoogleClientId) {
+      if (!effectiveClientId) {
+        return;
+      }
+      await initializeNativeGoogleAuth(effectiveClientId);
+    }
+
+    const SocialLogin = await loadSocialLoginPlugin();
+    await SocialLogin.logout({ provider: 'google' });
+  } catch (err) {
+    console.warn(
+      '[SyllabusTracker:NativeBridge] Non-fatal native Google sign-out error:',
+      extractErrorText(err)
+    );
+  }
+}

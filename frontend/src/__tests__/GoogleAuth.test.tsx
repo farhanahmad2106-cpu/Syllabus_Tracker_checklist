@@ -105,7 +105,7 @@ describe('Google Authentication & Multi-User Persistence', () => {
     expect(parsed.user.email).toBe('student@example.edu');
   });
 
-  it('logout clears session and calls clearAllPendingMutations to isolate outbox', async () => {
+  it('logout clears session without deleting user-scoped pending outbox mutations', async () => {
     // Pre-populate localStorage
     localStorage.setItem(
       api.AUTH_STORAGE_KEY,
@@ -134,7 +134,7 @@ describe('Google Authentication & Multi-User Persistence', () => {
     });
 
     expect(localStorage.getItem(api.AUTH_STORAGE_KEY)).toBeNull();
-    expect(offlineStore.clearAllPendingMutations).toHaveBeenCalledWith('usr_test_123');
+    expect(offlineStore.clearAllPendingMutations).not.toHaveBeenCalled();
   });
 
   it('claims legacy syllabi successfully and updates unclaimed count', async () => {

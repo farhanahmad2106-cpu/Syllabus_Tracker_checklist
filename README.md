@@ -59,6 +59,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 19 — Cycle A: AI Study Coach & 7-Day Personalized Remediation Plan Generator](#-phase-19--cycle-a-ai-study-coach--7-day-personalized-remediation-plan-generator)
 - [Phase 19 — Cycle B: Natural-Language Syllabus Q&A with Inline Citation Deep-Links](#-phase-19--cycle-b-natural-language-syllabus-qa-with-inline-citation-deep-links)
 - [Phase 19 — Cycle C: Exportable PDF & Markdown Semester Progress and Mastery Report Cards](#-phase-19--cycle-c-exportable-pdf--markdown-semester-progress-and-mastery-report-cards)
+- [Phase 21 — Cycle A: Native Android Google Sign-In](#-phase-21--cycle-a-native-android-google-sign-in)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1828,6 +1829,120 @@ The upgraded FTS5 virtual table (`syllabus_retrieval_fts`) indexes and synchroni
 - **Backend Pytest Suite:** **348 passing tests** (including 4 end-to-end tests in `backend/tests/test_report_card.py` covering tenant isolation, elective exclusion, semester scoping, 0-leaf null handling, notes privacy defaults, Markdown escaping, and read-only guarantees).
 - **Frontend Vitest Suite:** **286 passing tests** across 32 test files (including 7 tests in `frontend/src/__tests__/ProgressReportModal.test.tsx` and menu entry verification in `frontend/src/__tests__/ExportMenu.test.tsx`).
 - **Production Bundle Budget:** `ProgressReportModal` is lazy-loaded at **25.56 kB** (`24.96 KiB`), with largest bundle chunk at **304.62 kB** (`297.49 KiB`), within the `512 kB` limit.
+
+---
+
+## 🔐 Phase 21 — Cycle A: Native Android Google Sign-In
+
+**Phase 21 — Cycle A** introduces native Android Google authentication via `@capgo/capacitor-social-login` (`7.20.0`, backed by Android `androidx.credentials` Credential Manager and Google Identity Services) while preserving the existing Web/PWA Google Identity Services (`google.accounts.id`) flow and unified backend trust boundary (`POST /api/auth/google`).
+
+### Architecture & Platform Routing
+
+| Platform | Auth Provider | Token Exchange | Trust Boundary |
+|---|---|---|---|
+| **Android Capacitor** (`com.syllabustracker.app`) | Native Google Account Picker (`SocialLogin` Credential Manager) | `POST /api/auth/google` (`id_token`) | Backend `verify_google_id_token()` + HS256 Session JWT |
+| **Desktop / Mobile Web / PWA** | Google Identity Services (`google.accounts.id`) | `POST /api/auth/google` (`id_token`) | Backend `verify_google_id_token()` + HS256 Session JWT |
+| **iOS Capacitor** | Preserved existing Web/GIS fallback | `POST /api/auth/google` (`id_token`) | Backend `verify_google_id_token()` + HS256 Session JWT |
+
+Key implementation guarantees:
+- **Dynamic Plugin Isolation:** `@capgo/capacitor-social-login` is loaded lazily via dynamic `import()` inside `frontend/src/lib/nativeBridge.ts` strictly on native Android (`isNativeAndroid()`), keeping Web/PWA and Vitest/Playwright runtimes completely isolated.
+- **Provider Dependency Scoping:** `frontend/capacitor.config.ts` enables only `google: true` and disables `facebook`, `apple`, and `twitter` so unused social SDKs are not bundled into the Android APK.
+- **Offline Outbox Ownership on Logout:** `AuthContext.logout()` signs out of the native Google Credential Manager session (`signOutNativeGoogle()`) and clears active session state without deleting user-scoped `offline_outbox` or `sync_conflicts` records, ensuring unsynchronized academic progress is never discarded.
+
+### A. Google Cloud Console Setup
+
+1. Open **Google Cloud Console → APIs & Services → Credentials**.
+2. Configure **OAuth consent screen**:
+   - Application type: External (or Internal for Workspace).
+   - Scopes: minimum required `openid`, `email`, `profile` (no Drive, Gmail, or Calendar scopes).
+   - Authorized domains: include `z-syllabus.vercel.app` and your production backend domain.
+   - Add test users if the consent screen is in **Testing** mode.
+3. Create (or reuse) a **Web Application OAuth 2.0 Client**:
+   - **Authorized JavaScript origins:** `https://z-syllabus.vercel.app`, `http://localhost:5173`, `http://127.0.0.1:5173`.
+   - Copy its Client ID (`<WEB_CLIENT_ID>.apps.googleusercontent.com`) — this is the **server client ID** used by `VITE_GOOGLE_CLIENT_ID` on Web/PWA and Android, and validated by the backend (`GOOGLE_CLIENT_ID` / `GOOGLE_ALLOWED_CLIENT_IDS`).
+4. Create an **Android OAuth 2.0 Client** (used by Google Play Services / Credential Manager to verify the signed Android APK):
+   - **Package name:** `com.syllabustracker.app`
+   - **SHA-1 certificate fingerprint:** Register separate Android OAuth clients (or fingerprints) for **Debug SHA-1**, **Local Release / Upload SHA-1**, and **Google Play App Signing SHA-1**.
+   - **Do NOT** put the Android OAuth Client ID into `VITE_GOOGLE_CLIENT_ID` or backend `GOOGLE_CLIENT_ID`; Android native sign-in must use the **Web Application OAuth Client ID** as its `webClientId` (`serverClientId`) so the issued OIDC ID token carries the backend's Web OAuth audience.
+
+### B. Environment Configuration
+
+Configure the public Web Application OAuth Client ID in `frontend/.env` (or root `.env` / CI build environment):
+
+```env
+VITE_GOOGLE_CLIENT_ID=your-web-client-id.apps.googleusercontent.com
+```
+
+- **Never** place OAuth client secrets (`Client_secret`) in frontend `.env` files or Android resources — `VITE_GOOGLE_CLIENT_ID` is a public client identifier.
+- During `npm --prefix frontend run build`, Vite embeds `VITE_GOOGLE_CLIENT_ID` into the compiled bundle inside `frontend/dist/`, which `npx cap sync android` copies into the Android assets and passes at runtime to `SocialLogin.initialize({ google: { webClientId } })`.
+- For automated release builds (`.github/workflows/release-android.yml`), configure the GitHub repository variable `vars.VITE_GOOGLE_CLIENT_ID` and `vars.VITE_API_BASE_URL`.
+- On the backend (Railway / `.env`), configure `GOOGLE_CLIENT_ID` (and optionally comma-separated `GOOGLE_ALLOWED_CLIENT_IDS`) to match the Web Application OAuth Client ID.
+
+### C. Android SHA Fingerprint Commands
+
+Obtain your signing certificate fingerprints with `keytool`:
+
+**Local Debug Keystore SHA-1 / SHA-256 (Windows):**
+
+```bash
+keytool -list -v -keystore "%USERPROFILE%\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android
+```
+
+**Local Release / Upload Keystore SHA-1 / SHA-256:**
+
+```bash
+keytool -list -v -keystore "PATH_TO_RELEASE_KEYSTORE" -alias YOUR_RELEASE_ALIAS
+```
+
+**Distinguishing Signing Fingerprints:**
+1. **Local Debug SHA-1:** Signs `app-debug.apk` for local emulator and USB debug testing.
+2. **Local Release / Upload SHA-1:** Signs sideloaded `SyllabusTracker-v*-release.apk` builds and `.aab` uploads to Google Play.
+3. **Google Play App Signing SHA-1:** When distributing through Google Play Store, Google re-signs APKs with the Play App Signing key. Copy the **App signing key certificate** SHA-1 (and SHA-256 if configuring App Links / Credential Manager verification) from **Google Play Console → Setup → App signing** and register it on an Android OAuth Client in Google Cloud Console.
+
+### D. Native Build & Verification Instructions
+
+```powershell
+# 1. Install frontend dependencies
+npm --prefix frontend install
+
+# 2. Typecheck, unit tests, production build, and bundle budget
+npm --prefix frontend run typecheck
+npm --prefix frontend test -- --run
+npm --prefix frontend run build
+npm --prefix frontend run check:budget
+
+# 3. Synchronize web assets & native Android plugin dependencies
+cd frontend
+npx cap sync android
+
+# 4. Build Android Debug APK (requires JDK 21 & Android SDK)
+cd android
+.\gradlew.bat assembleDebug
+
+# 5. Build Android Release APK / AAB (unsigned; sign with release keystore)
+.\gradlew.bat assembleRelease bundleRelease
+
+# 6. Run backend Google auth regression tests
+cd ..\..
+backend\venv\Scripts\python.exe -m pytest backend/tests/test_google_auth.py -v
+
+# 7. Run Playwright E2E suite
+npm --prefix frontend run test:e2e
+```
+
+### E. Troubleshooting Native Android Google Sign-In
+
+| Symptom / Error | Likely Cause | Resolution |
+|---|---|---|
+| `DEVELOPER_ERROR` / `ApiException: 10` / configuration mismatch | Package name or SHA-1 fingerprint not registered in Google Cloud Console, or wrong client ID type used | Verify Android OAuth Client uses `com.syllabustracker.app` and the exact SHA-1 of the active keystore (debug vs release vs Play App Signing), and verify `VITE_GOOGLE_CLIENT_ID` is the **Web Application** Client ID. |
+| `Invalid audience` (`401` from `POST /api/auth/google`) | `webClientId` does not match backend `GOOGLE_CLIENT_ID` / `GOOGLE_ALLOWED_CLIENT_IDS` | Ensure `VITE_GOOGLE_CLIENT_ID` and backend `GOOGLE_CLIENT_ID` reference the same Web Application OAuth Client ID. |
+| Missing ID token (`MISSING_ID_TOKEN`) | Token request returned no OIDC `idToken` or used wrong client ID | Confirm `mode: 'online'` and a valid Web Application `webClientId` are passed to `SocialLogin.initialize`. |
+| `NoCredentialException` / no account found | Device/emulator has no Google account signed in | Add a Google account in Android **Settings → Passwords & accounts**. |
+| Google Play Services unavailable | Emulator image lacks Play Services or Play Services is outdated | Use a Google Play-enabled emulator image or update Google Play Services on the device. |
+| Plugin initialization failure / missing `VITE_GOOGLE_CLIENT_ID` | `VITE_GOOGLE_CLIENT_ID` was empty during `vite build` | Set `VITE_GOOGLE_CLIENT_ID`, rebuild (`npm --prefix frontend run build`), and re-run `npx cap sync android`. |
+| Account picker cancelled | User dismissed the native Android Credential Manager sheet | Handled gracefully without an error banner; user can tap **Continue with Google** again. |
+| WebView Google GIS restrictions (`disallowed_useragent`) | Attempting to run Web GIS popups inside an Android WebView | Native Android automatically uses `@capgo/capacitor-social-login` Credential Manager instead of `google.accounts.id`. |
+| Backend token verification failure (`401`) | Expired Google ID token, invalid signature, unverified email, or wrong issuer | Check device clock accuracy, ensure Google account email is verified, and confirm backend network access to Google's public JWKS certificates. |
 
 ---
 

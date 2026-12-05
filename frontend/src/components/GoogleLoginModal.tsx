@@ -9,8 +9,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Loader2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import {
+  NativeGoogleAuthError,
+  isNativeGoogleAuthSupported,
+} from '../lib/nativeBridge';
 
 declare global {
   interface Window {
@@ -48,16 +53,28 @@ interface GoogleLoginModalProps {
 }
 
 export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onClose }) => {
-  const { loginWithGoogle, logout, isAuthenticated, user, unclaimedCount, claimLegacy } = useAuth();
+  const {
+    loginWithGoogle,
+    loginWithNativeGoogle,
+    logout,
+    isAuthenticated,
+    user,
+    unclaimedCount,
+    claimLegacy,
+  } = useAuth();
   const [error, setError] = useState<string | null>(null);
+  const [cancellationNote, setCancellationNote] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [manualToken, setManualToken] = useState<string>('');
   const [showManualInput, setShowManualInput] = useState<boolean>(false);
   const [legacyClaimSuccess, setLegacyClaimSuccess] = useState<number | null>(null);
   const googleBtnContainerRef = useRef<HTMLDivElement>(null);
 
+  const isNativeAndroid = isNativeGoogleAuthSupported();
+  const isProd = Boolean(typeof import.meta !== 'undefined' && import.meta.env?.PROD);
   const clientId =
     (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GOOGLE_CLIENT_ID) || '';
+  const showDeveloperSignIn = !isProd || (!isNativeAndroid && !clientId);
 
   const handleCredentialResponse = useCallback(
     async (response: { credential: string }) => {
@@ -67,6 +84,7 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
       }
       setIsLoading(true);
       setError(null);
+      setCancellationNote(null);
       try {
         await loginWithGoogle(response.credential);
         onClose();
@@ -80,11 +98,44 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
     [loginWithGoogle, onClose]
   );
 
+  const handleNativeGoogleSignIn = useCallback(async () => {
+    if (isLoading) return;
+    setIsLoading(true);
+    setError(null);
+    setCancellationNote(null);
+    try {
+      await loginWithNativeGoogle();
+      onClose();
+    } catch (err: unknown) {
+      const isCancel =
+        (err instanceof NativeGoogleAuthError && err.isCancellation) ||
+        (Boolean(err) &&
+          typeof err === 'object' &&
+          'isCancellation' in (err as Record<string, unknown>) &&
+          Boolean((err as { isCancellation?: boolean }).isCancellation));
+
+      if (isCancel) {
+        setCancellationNote('Sign-in was cancelled. You can try again whenever you are ready.');
+      } else {
+        const msg = err instanceof Error ? err.message : 'Google authentication failed';
+        setError(msg);
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, [isLoading, loginWithNativeGoogle, onClose]);
+
   useEffect(() => {
     if (!isOpen) {
       setError(null);
+      setCancellationNote(null);
       setManualToken('');
       setLegacyClaimSuccess(null);
+      return;
+    }
+
+    // Native Android uses the Capacitor Google Account Picker bridge, never Web GIS popups.
+    if (isNativeAndroid) {
       return;
     }
 
@@ -129,7 +180,7 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
     } else {
       initializeGsi();
     }
-  }, [isOpen, clientId, handleCredentialResponse]);
+  }, [isOpen, isNativeAndroid, clientId, handleCredentialResponse]);
 
   // Handle escape key
   useEffect(() => {
@@ -221,6 +272,16 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
             </div>
           )}
 
+          {cancellationNote && !error && (
+            <div
+              role="status"
+              data-testid="native-auth-cancelled"
+              className="flex items-start gap-2.5 p-3 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl"
+            >
+              <span>{cancellationNote}</span>
+            </div>
+          )}
+
           {isAuthenticated && user ? (
             <div className="space-y-4">
               <div className="flex items-center gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-700/60">
@@ -290,62 +351,116 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
             </div>
           ) : (
             <>
-              {/* Google Button Container */}
-              <div className="space-y-3">
-                <div
-                  ref={googleBtnContainerRef}
-                  className="min-h-[44px] flex items-center justify-center"
-                />
+              {isNativeAndroid ? (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    data-testid="native-google-signin-btn"
+                    onClick={handleNativeGoogleSignIn}
+                    disabled={isLoading}
+                    aria-busy={isLoading}
+                    aria-label="Continue with Google"
+                    className="w-full min-h-[44px] py-2.5 px-4 flex items-center justify-center gap-3 text-sm font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 active:bg-slate-100 dark:active:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-xl shadow-sm transition-colors disabled:opacity-60 disabled:pointer-events-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                        <span>Signing in with Google...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg
+                          className="w-4 h-4 shrink-0"
+                          viewBox="0 0 24 24"
+                          aria-hidden="true"
+                        >
+                          <path
+                            fill="#4285F4"
+                            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                          />
+                        </svg>
+                        <span>Continue with Google</span>
+                      </>
+                    )}
+                  </button>
+                  <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+                    Choose your Google account to securely sign in.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div
+                    ref={googleBtnContainerRef}
+                    data-testid="web-gis-button-container"
+                    className="min-h-[44px] flex items-center justify-center"
+                  />
 
-                {!clientId && (
-                  <div className="text-center p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
-                    <p className="font-medium text-slate-700 dark:text-slate-200">
-                      VITE_GOOGLE_CLIENT_ID not configured
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      You can sign in using a Google ID token directly or run the app in offline/guest mode.
-                    </p>
-                  </div>
-                )}
-              </div>
+                  {!clientId && (
+                    <div className="text-center p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
+                      <p className="font-medium text-slate-700 dark:text-slate-200">
+                        VITE_GOOGLE_CLIENT_ID not configured
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        You can sign in using a Google ID token directly or run the app in offline/guest mode.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Developer / Manual Token Toggle */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowManualInput((prev) => !prev)}
-                  className="w-full flex items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors py-1"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5" />
-                    Manual Google ID-Token Sign-In
-                  </span>
-                  {showManualInput ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                </button>
+              {showDeveloperSignIn && (
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setShowManualInput((prev) => !prev)}
+                    aria-expanded={showManualInput}
+                    className="w-full flex items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors py-1"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Developer Sign-In</span>
+                      <span className="sr-only"> Manual Google ID-Token Sign-In</span>
+                    </span>
+                    {showManualInput ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
 
-                {showManualInput && (
-                  <form onSubmit={handleManualSubmit} className="mt-3 space-y-2.5">
-                    <textarea
-                      value={manualToken}
-                      onChange={(e) => setManualToken(e.target.value)}
-                      placeholder="Paste raw Google ID-token (JWT)..."
-                      rows={3}
-                      className="w-full text-xs font-mono p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    <button
-                      type="submit"
-                      disabled={isLoading || !manualToken.trim()}
-                      className="w-full py-2 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:pointer-events-none rounded-lg transition-colors"
-                    >
-                      {isLoading ? 'Verifying...' : 'Sign In with Token'}
-                    </button>
-                  </form>
-                )}
-              </div>
+                  {showManualInput && (
+                    <form onSubmit={handleManualSubmit} className="mt-3 space-y-2.5">
+                      <textarea
+                        value={manualToken}
+                        onChange={(e) => setManualToken(e.target.value)}
+                        placeholder="Paste raw Google ID-token (JWT)..."
+                        rows={3}
+                        className="w-full text-xs font-mono p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isLoading || !manualToken.trim()}
+                        className="w-full py-2 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:pointer-events-none rounded-lg transition-colors"
+                      >
+                        {isLoading ? 'Verifying...' : 'Sign In with Token'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
             </>
           )}
 

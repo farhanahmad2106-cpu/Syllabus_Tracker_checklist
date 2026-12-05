@@ -131,6 +131,70 @@ class TestGoogleTokenVerification:
         assert exc_info.value.status_code == 401
         assert "invalid google id token" in exc_info.value.detail.lower()
 
+    @patch("backend.app.services.auth_service.google_id_token.verify_oauth2_token")
+    def test_verify_expired_google_token_rejected(self, mock_verify):
+        mock_verify.side_effect = ValueError("Token expired, 1700000000 < 1700000100")
+
+        with pytest.raises(HTTPException) as exc_info:
+            verify_google_id_token("expired_google_token")
+        assert exc_info.value.status_code == 401
+        assert "invalid google id token" in exc_info.value.detail.lower()
+
+    @patch("backend.app.services.auth_service.google_id_token.verify_oauth2_token")
+    def test_verify_invalid_audience_rejected(self, mock_verify, monkeypatch):
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "expected-web-client.apps.googleusercontent.com")
+        monkeypatch.setattr(settings, "GOOGLE_ALLOWED_CLIENT_IDS", None)
+        mock_verify.return_value = {
+            "sub": "google_123456",
+            "email": "student@university.edu",
+            "email_verified": True,
+            "iss": "https://accounts.google.com",
+            "aud": "wrong-client-id.apps.googleusercontent.com",
+        }
+
+        with pytest.raises(HTTPException) as exc_info:
+            verify_google_id_token("wrong_aud_token")
+        assert exc_info.value.status_code == 401
+        assert "audience" in exc_info.value.detail.lower()
+
+    @patch("backend.app.services.auth_service.google_id_token.verify_oauth2_token")
+    def test_verify_missing_sub_rejected(self, mock_verify):
+        mock_verify.return_value = {
+            "sub": "   ",
+            "email": "student@university.edu",
+            "email_verified": True,
+            "iss": "https://accounts.google.com",
+        }
+
+        with pytest.raises(HTTPException) as exc_info:
+            verify_google_id_token("missing_sub_token")
+        assert exc_info.value.status_code == 401
+        assert "subject" in exc_info.value.detail.lower()
+
+    @patch("backend.app.services.auth_service.google_id_token.verify_oauth2_token")
+    def test_verify_multiple_allowed_audiences(self, mock_verify, monkeypatch):
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "primary-web.apps.googleusercontent.com")
+        monkeypatch.setattr(
+            settings,
+            "GOOGLE_ALLOWED_CLIENT_IDS",
+            "secondary-web.apps.googleusercontent.com,primary-web.apps.googleusercontent.com",
+        )
+        mock_verify.return_value = {
+            "sub": "google_multi_aud",
+            "email": "multi@university.edu",
+            "email_verified": True,
+            "name": "Multi Aud",
+            "iss": "https://accounts.google.com",
+            "aud": "secondary-web.apps.googleusercontent.com",
+        }
+
+        claims = verify_google_id_token("multi_aud_token")
+        assert claims["google_sub"] == "google_multi_aud"
+        assert mock_verify.call_args.kwargs["audience"] == [
+            "primary-web.apps.googleusercontent.com",
+            "secondary-web.apps.googleusercontent.com",
+        ]
+
 
 class TestUserUpsertAndImmutability:
     """Tests for UserRecord database model and subject immutability."""
@@ -247,6 +311,39 @@ class TestAuthEndpointsAndMultiTenantIsolation:
         me_data = me_res.json()
         assert me_data["id"] == data["user"]["id"]
         assert me_data["email"] == "user1@example.com"
+
+    @patch("backend.app.services.auth_service.google_id_token.verify_oauth2_token")
+    def test_same_sub_across_web_and_android_no_duplicate_user(self, mock_verify, client, monkeypatch):
+        web_client_id = "web-client-123.apps.googleusercontent.com"
+        monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", web_client_id)
+        monkeypatch.setattr(settings, "GOOGLE_ALLOWED_CLIENT_IDS", None)
+
+        mock_verify.return_value = {
+            "sub": "sub_cross_platform_99",
+            "email": "crossplatform@university.edu",
+            "email_verified": True,
+            "name": "Cross Platform Student",
+            "iss": "https://accounts.google.com",
+            "aud": web_client_id,
+            "azp": web_client_id,
+        }
+        web_res = client.post("/api/auth/google", json={"id_token": "web_gis_token"})
+        assert web_res.status_code == 200
+        web_user_id = web_res.json()["user"]["id"]
+
+        # Native Android ID token issued with Web Client ID as serverClientId (aud=web_client_id)
+        mock_verify.return_value = {
+            "sub": "sub_cross_platform_99",
+            "email": "crossplatform@university.edu",
+            "email_verified": True,
+            "name": "Cross Platform Student",
+            "iss": "https://accounts.google.com",
+            "aud": web_client_id,
+            "azp": "android-client-456.apps.googleusercontent.com",
+        }
+        android_res = client.post("/api/auth/google", json={"id_token": "android_native_token"})
+        assert android_res.status_code == 200
+        assert android_res.json()["user"]["id"] == web_user_id
 
     def test_claim_legacy_syllabi(self, client, db_session):
         # 1. Create 2 legacy syllabi (user_id is None)

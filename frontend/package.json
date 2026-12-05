@@ -30,6 +30,7 @@
     "@capacitor/network": "^7.0.4",
     "@capacitor/share": "^7.0.4",
     "@capacitor/status-bar": "^7.0.6",
+    "@capgo/capacitor-social-login": "7.20.0",
     "@radix-ui/react-checkbox": "^1.4.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.61.0",

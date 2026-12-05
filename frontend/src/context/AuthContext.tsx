@@ -18,8 +18,13 @@ import {
   claimLegacySyllabi as apiClaimLegacy,
   setOnUnauthorizedHandler,
 } from '../lib/api';
-import { clearAllPendingMutations } from '../lib/offlineStore';
 import { clearAllScheduledReminders } from '../lib/notificationScheduler';
+import {
+  NativeGoogleAuthError,
+  isNativeGoogleAuthSupported,
+  signInWithNativeGoogle,
+  signOutNativeGoogle,
+} from '../lib/nativeBridge';
 
 export interface AuthContextValue {
   user: UserProfile | null;
@@ -29,6 +34,7 @@ export interface AuthContextValue {
   unclaimedCount: number;
   error: string | null;
   loginWithGoogle: (idToken: string) => Promise<void>;
+  loginWithNativeGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   claimLegacy: () => Promise<number>;
   refreshUser: () => Promise<void>;
@@ -60,6 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userRef = useRef<UserProfile | null>(user);
   userRef.current = user;
 
+  const loginInFlightRef = useRef<Promise<void> | null>(null);
+  const nativeLoginInFlightRef = useRef<Promise<void> | null>(null);
+  const logoutInFlightRef = useRef<Promise<void> | null>(null);
+
   // Synchronize token and storage
   const updateSession = useCallback((token: string | null, userProfile: UserProfile | null) => {
     setAuthToken(token);
@@ -83,17 +93,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    const currentId = userRef.current?.id;
-    try {
-      if (currentId) {
-        await clearAllPendingMutations(currentId);
-        await clearAllScheduledReminders(currentId);
-      }
-    } catch (err) {
-      console.warn('[AuthContext] Failed to clear outbox or reminders on logout:', err);
+    if (logoutInFlightRef.current) {
+      return logoutInFlightRef.current;
     }
-    updateSession(null, null);
-    setError(null);
+
+    const runLogout = async () => {
+      const currentId = userRef.current?.id;
+      // Clear active session immediately to block further authenticated actions during logout.
+      // Preserve offline_outbox & sync_conflicts associated with currentId so unsynchronized
+      // academic progress is never discarded and remains isolated to its owning user.
+      updateSession(null, null);
+      setError(null);
+
+      try {
+        if (isNativeGoogleAuthSupported()) {
+          await signOutNativeGoogle();
+        }
+      } catch (err) {
+        console.warn('[AuthContext] Native Google sign-out warning:', err);
+      }
+
+      try {
+        if (currentId) {
+          await clearAllScheduledReminders(currentId);
+        }
+      } catch (err) {
+        console.warn('[AuthContext] Failed to clear scheduled reminders on logout:', err);
+      }
+    };
+
+    const promise = runLogout().finally(() => {
+      logoutInFlightRef.current = null;
+    });
+    logoutInFlightRef.current = promise;
+    return promise;
   }, [updateSession]);
 
   const refreshUser = useCallback(async () => {
@@ -128,22 +161,74 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginWithGoogle = useCallback(
     async (idToken: string) => {
+      if (loginInFlightRef.current) {
+        return loginInFlightRef.current;
+      }
+
+      const runExchange = async () => {
+        setIsLoading(true);
+        setError(null);
+        try {
+          const res = await apiGoogleLogin(idToken);
+          updateSession(res.access_token, res.user);
+          setUnclaimedCount(res.unclaimed_syllabi_count);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : 'Google authentication failed';
+          setError(msg);
+          throw err;
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      const promise = runExchange().finally(() => {
+        loginInFlightRef.current = null;
+      });
+      loginInFlightRef.current = promise;
+      return promise;
+    },
+    [updateSession]
+  );
+
+  const loginWithNativeGoogle = useCallback(async () => {
+    if (nativeLoginInFlightRef.current) {
+      return nativeLoginInFlightRef.current;
+    }
+    if (loginInFlightRef.current) {
+      return loginInFlightRef.current;
+    }
+
+    const clientId =
+      (typeof import.meta !== 'undefined' &&
+        typeof import.meta.env?.VITE_GOOGLE_CLIENT_ID === 'string' &&
+        import.meta.env.VITE_GOOGLE_CLIENT_ID.trim()) ||
+      '';
+
+    const runNativeLogin = async () => {
       setIsLoading(true);
       setError(null);
       try {
-        const res = await apiGoogleLogin(idToken);
-        updateSession(res.access_token, res.user);
-        setUnclaimedCount(res.unclaimed_syllabi_count);
+        const idToken = await signInWithNativeGoogle(clientId);
+        await loginWithGoogle(idToken);
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Google authentication failed';
+        if (err instanceof NativeGoogleAuthError && err.isCancellation) {
+          setError(null);
+          throw err;
+        }
+        const msg = err instanceof Error ? err.message : 'Native Google authentication failed';
         setError(msg);
         throw err;
       } finally {
         setIsLoading(false);
       }
-    },
-    [updateSession]
-  );
+    };
+
+    const promise = runNativeLogin().finally(() => {
+      nativeLoginInFlightRef.current = null;
+    });
+    nativeLoginInFlightRef.current = promise;
+    return promise;
+  }, [loginWithGoogle]);
 
   const claimLegacy = useCallback(async (): Promise<number> => {
     try {
@@ -168,6 +253,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     unclaimedCount,
     error,
     loginWithGoogle,
+    loginWithNativeGoogle,
     logout,
     claimLegacy,
     refreshUser,

@@ -184,4 +184,31 @@ describe('offlineStore - IndexedDB Local Persistence Layer', () => {
     unresolved = await offlineStore.getUnresolvedConflicts('user_alpha');
     expect(unresolved.length).toBe(0);
   });
+
+  it('isolates pending outbox mutations and conflicts strictly by userId', async () => {
+    await offlineStore.enqueueMutation({
+      userId: 'user_alpha',
+      syllabusId: 'syl_alpha',
+      type: 'TOGGLE_LEAF',
+      payload: { leafId: 'top_alpha', isCompleted: true },
+    });
+
+    await offlineStore.recordConflict({
+      userId: 'user_alpha',
+      syllabusId: 'syl_alpha',
+      mutationId: 'mut_alpha_conflict',
+      mutationType: 'TOGGLE_LEAF',
+      clientPayload: { leafId: 'top_alpha', isCompleted: true },
+      serverErrorStatus: 404,
+      errorMessage: 'Not found',
+    });
+
+    expect((await offlineStore.getPendingMutations('user_alpha')).length).toBe(1);
+    expect((await offlineStore.getPendingMutations('user_beta')).length).toBe(0);
+    expect((await offlineStore.getPendingMutations(offlineStore.DEFAULT_USER_ID)).length).toBe(0);
+
+    expect((await offlineStore.getUnresolvedConflicts('user_alpha')).length).toBe(1);
+    expect((await offlineStore.getUnresolvedConflicts('user_beta')).length).toBe(0);
+    expect((await offlineStore.getUnresolvedConflicts(offlineStore.DEFAULT_USER_ID)).length).toBe(0);
+  });
 });
