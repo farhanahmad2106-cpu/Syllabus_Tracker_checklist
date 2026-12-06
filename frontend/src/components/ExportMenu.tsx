@@ -24,6 +24,8 @@ import {
   Lock,
   Eye,
   EyeOff,
+  FileSpreadsheet,
+  Layers,
 } from 'lucide-react';
 import type { ExportOptions, BackupRestoreResult } from '../types/syllabus';
 import {
@@ -42,6 +44,7 @@ import {
   isNativePlatform,
   shareSummary,
 } from '../lib/nativeBridge';
+import { exportFlashcardDeckFile, type FlashcardExportFormat } from '../lib/flashcardExport';
 import { ShareProgressModal } from './ShareProgressModal';
 
 interface ExportMenuProps {
@@ -224,6 +227,31 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
       console.error('Failed to export calendar schedule:', err);
       setExportFeedback('Export failed');
       setTimeout(() => setExportFeedback(null), 3000);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportFlashcards = async (format: FlashcardExportFormat) => {
+    if (isExporting) return;
+    setMenuOpen(false);
+    setIsExporting(true);
+    try {
+      const { outcome, filename } = await exportFlashcardDeckFile({
+        format,
+        syllabusId,
+        syllabusTitle,
+      });
+      setExportFeedback(
+        outcome === 'shared'
+          ? `Shared ${filename}`
+          : `Downloaded ${format === 'apkg' ? 'Anki (.apkg)' : 'CSV'}`
+      );
+      setTimeout(() => setExportFeedback(null), 3000);
+    } catch (err: unknown) {
+      console.error(`Failed to export flashcards (${format}):`, err);
+      setExportFeedback(err instanceof Error ? err.message : 'Flashcard export failed');
+      setTimeout(() => setExportFeedback(null), 4000);
     } finally {
       setIsExporting(false);
     }
@@ -566,6 +594,38 @@ export const ExportMenu: React.FC<ExportMenuProps> = ({
                   {isNative ? 'Share Calendar (.ics)' : 'Calendar Schedule (.ics)'}
                 </div>
                 <div className="text-[10px] text-gray-400">Deadlines &amp; SM-2 spaced repetition</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleExportFlashcards('apkg')}
+              disabled={isExporting}
+              className="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2.5 transition-colors cursor-pointer border-t border-gray-100"
+              role="menuitem"
+            >
+              <Layers className="w-4 h-4 text-indigo-600" />
+              <div>
+                <div className="font-medium text-gray-900">
+                  {isNative ? 'Share Anki (.apkg)' : 'Export Anki (.apkg)'}
+                </div>
+                <div className="text-[10px] text-gray-400">Enrolled flashcards package for Anki 2.1</div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleExportFlashcards('csv')}
+              disabled={isExporting}
+              className="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+              role="menuitem"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <div>
+                <div className="font-medium text-gray-900">
+                  {isNative ? 'Share Flashcards (.csv)' : 'Export CSV'}
+                </div>
+                <div className="text-[10px] text-gray-400">Anki &amp; Quizlet compatible with SM-2 data</div>
               </div>
             </button>
 

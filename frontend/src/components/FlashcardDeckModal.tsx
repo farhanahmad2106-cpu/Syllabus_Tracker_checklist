@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   AlertCircle,
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Download,
+  FileSpreadsheet,
   Loader2,
   RefreshCw,
   RotateCw,
@@ -17,12 +19,16 @@ import {
   generateTopicFlashcards,
   submitRevisionReview,
 } from '../lib/api';
+import { exportFlashcardDeckFile, type FlashcardExportFormat } from '../lib/flashcardExport';
 import type { StudyFlashcard } from '../types/syllabus';
 
 interface FlashcardDeckModalProps {
   isOpen: boolean;
   onClose: () => void;
   syllabusId: string;
+  syllabusTitle?: string | null;
+  nodeId?: string | null;
+  nodeTitle?: string | null;
   leafId?: string | null;
   leafTitle?: string | null;
   onRatingSubmitted?: () => void;
@@ -32,6 +38,9 @@ export const FlashcardDeckModal: React.FC<FlashcardDeckModalProps> = ({
   isOpen,
   onClose,
   syllabusId,
+  syllabusTitle,
+  nodeId,
+  nodeTitle,
   leafId,
   leafTitle,
   onRatingSubmitted,
@@ -41,8 +50,10 @@ export const FlashcardDeckModal: React.FC<FlashcardDeckModalProps> = ({
   const [isFlipped, setIsFlipped] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<FlashcardExportFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
+  const exportInFlightRef = useRef(false);
 
   const loadCards = useCallback(async () => {
     if (!syllabusId) return;
@@ -100,6 +111,42 @@ export const FlashcardDeckModal: React.FC<FlashcardDeckModalProps> = ({
       setNotification('Flashcard deleted.');
     } catch (err: any) {
       setError(err?.message || 'Failed to delete flashcard.');
+    }
+  };
+
+  const handleExport = async (format: FlashcardExportFormat) => {
+    if (!syllabusId || exportInFlightRef.current || isLoading || isGenerating) return;
+
+    if (cards.length === 0) {
+      setError('No flashcards in this deck to export yet. Generate flashcards first.');
+      return;
+    }
+
+    exportInFlightRef.current = true;
+    setExportingFormat(format);
+    setError(null);
+    try {
+      const { outcome, filename } = await exportFlashcardDeckFile({
+        format,
+        syllabusId,
+        syllabusTitle,
+        nodeId: nodeId || undefined,
+        scopeLabel: nodeTitle || undefined,
+      });
+      setNotification(
+        outcome === 'shared'
+          ? `Shared ${filename}`
+          : `Exported ${filename}`
+      );
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Failed to export flashcards (${format.toUpperCase()}).`
+      );
+    } finally {
+      exportInFlightRef.current = false;
+      setExportingFormat(null);
     }
   };
 
@@ -221,14 +268,64 @@ export const FlashcardDeckModal: React.FC<FlashcardDeckModalProps> = ({
           </div>
         </div>
 
+        {/* Export Deck Toolbar (Non-blocking Anki .apkg & CSV export) */}
+        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 shrink-0 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] text-[var(--text-muted)] truncate">
+            Export scope:{' '}
+            <strong className="font-semibold text-[var(--text-secondary)]">
+              {nodeId && nodeTitle ? nodeTitle : 'Entire Syllabus'}
+            </strong>
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="export-flashcards-apkg-btn"
+              onClick={() => handleExport('apkg')}
+              disabled={exportingFormat !== null}
+              aria-label="Export Anki (.apkg)"
+              aria-busy={exportingFormat === 'apkg'}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
+            >
+              {exportingFormat === 'apkg' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>{exportingFormat === 'apkg' ? 'Exporting...' : 'Export Anki (.apkg)'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="export-flashcards-csv-btn"
+              onClick={() => handleExport('csv')}
+              disabled={exportingFormat !== null}
+              aria-label="Export CSV"
+              aria-busy={exportingFormat === 'csv'}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
+            >
+              {exportingFormat === 'csv' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
+            </button>
+          </div>
+        </div>
+
         {/* Notifications and Errors */}
         {notification && (
-          <div className="px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/20 text-xs text-emerald-600 dark:text-emerald-400">
+          <div
+            role="status"
+            className="px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/20 text-xs text-emerald-600 dark:text-emerald-400"
+          >
             {notification}
           </div>
         )}
         {error && (
-          <div className="px-4 py-2 bg-red-500/10 border-b border-red-500/20 text-xs text-red-600 dark:text-red-400 flex items-center gap-1.5">
+          <div
+            role="alert"
+            className="px-4 py-2 bg-red-500/10 border-b border-red-500/20 text-xs text-red-600 dark:text-red-400 flex items-center gap-1.5"
+          >
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{error}</span>
           </div>

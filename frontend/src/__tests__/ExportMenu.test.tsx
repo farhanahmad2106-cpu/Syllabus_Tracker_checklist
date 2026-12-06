@@ -14,10 +14,16 @@ vi.mock('../lib/api', () => ({
   getExportHtmlUrl: vi.fn(() => 'http://127.0.0.1:8000/api/syllabus/syl_123/export/html'),
   openPrintableHtml: vi.fn(),
   restoreSyllabusBackupFile: vi.fn(),
+  downloadFlashcardsApkg: vi.fn(),
+  downloadFlashcardsCsv: vi.fn(),
 }));
 
 vi.mock('../lib/nativeBridge', () => ({
   exportAndShareFile: vi.fn().mockResolvedValue('downloaded'),
+  downloadOrShareFile: vi.fn().mockResolvedValue('downloaded'),
+  sanitizeExportFilename: vi.fn((raw: string, ext: string) =>
+    raw.endsWith(`.${ext}`) ? raw : `${raw}.${ext}`
+  ),
   shareSummary: vi.fn().mockResolvedValue('shared'),
   isNativePlatform: vi.fn().mockReturnValue(false),
 }));
@@ -291,5 +297,89 @@ describe('ExportMenu Component', () => {
     fireEvent.click(reportBtn);
 
     expect(onOpenProgressReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('exports syllabus-wide Anki (.apkg) and CSV flashcards from ExportMenu on web and native', async () => {
+    const apkgBlob = new Blob(['PK-anki'], { type: 'application/octet-stream' });
+    const csvBlob = new Blob(['Front,Back\nQ,A\n'], { type: 'text/csv; charset=utf-8' });
+    vi.mocked(api.downloadFlashcardsApkg).mockResolvedValueOnce({
+      content: apkgBlob,
+      filename: 'Computer_Networks-flashcards.apkg',
+      mimeType: 'application/octet-stream',
+    });
+    vi.mocked(api.downloadFlashcardsCsv).mockResolvedValueOnce({
+      content: csvBlob,
+      filename: 'Computer_Networks-flashcards.csv',
+      mimeType: 'text/csv; charset=utf-8',
+    });
+
+    const { rerender } = render(
+      <ExportMenu
+        syllabusId="syl_123"
+        syllabusTitle="Computer Networks"
+        onRestoreSuccess={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Export & Backup options/i }));
+    fireEvent.click(screen.getByText('Export Anki (.apkg)'));
+
+    await waitFor(() => {
+      expect(api.downloadFlashcardsApkg).toHaveBeenCalledWith('syl_123', undefined);
+      expect(nativeBridge.downloadOrShareFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filename: 'Computer_Networks-flashcards.apkg',
+          mimeType: 'application/octet-stream',
+          content: apkgBlob,
+        })
+      );
+    });
+
+    vi.mocked(nativeBridge.isNativePlatform).mockReturnValue(true);
+    rerender(
+      <ExportMenu
+        syllabusId="syl_123"
+        syllabusTitle="Computer Networks"
+        onRestoreSuccess={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Export & Backup options/i }));
+    expect(screen.getByText('Share Anki (.apkg)')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Share Flashcards (.csv)'));
+
+    await waitFor(() => {
+      expect(api.downloadFlashcardsCsv).toHaveBeenCalledWith('syl_123', undefined);
+      expect(nativeBridge.downloadOrShareFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filename: 'Computer_Networks-flashcards.csv',
+          mimeType: 'text/csv; charset=utf-8',
+          content: csvBlob,
+        })
+      );
+    });
+  });
+
+  it('displays server error message when flashcard export fails (e.g., empty deck)', async () => {
+    vi.mocked(api.downloadFlashcardsApkg).mockRejectedValueOnce(
+      new Error('No flashcards found in the selected enrolled scope.')
+    );
+
+    render(
+      <ExportMenu
+        syllabusId="syl_123"
+        syllabusTitle="Computer Networks"
+        onRestoreSuccess={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Export & Backup options/i }));
+    fireEvent.click(screen.getByText('Export Anki (.apkg)'));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('No flashcards found in the selected enrolled scope.')
+      ).toBeInTheDocument();
+    });
   });
 });

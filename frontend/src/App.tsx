@@ -280,6 +280,23 @@ export const DashboardApp: React.FC = () => {
     ? enrolledNodeIndex.metaMap.get(activeTreeNodeId) || null
     : null;
 
+  // Resolve enclosing Tier-4 Module scope when opening FlashcardDeckModal from a leaf topic
+  const activeFlashcardScope = useMemo(() => {
+    if (!activeFlashcardLeaf || !activeSyllabus?.syllabus) return null;
+    for (const yr of activeSyllabus.syllabus.years || []) {
+      for (const sem of yr.semesters || []) {
+        for (const subj of getSemesterSubjects(sem)) {
+          for (const mod of subj.modules || []) {
+            if ((mod.topics || []).some((t) => t.id === activeFlashcardLeaf.leafId)) {
+              return { moduleId: mod.id, moduleTitle: mod.title };
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }, [activeFlashcardLeaf, activeSyllabus?.syllabus]);
+
   // Fetch academic plan when active syllabus changes
   useEffect(() => {
     if (activeSyllabus?.syllabus.id) {
@@ -1513,6 +1530,9 @@ export const DashboardApp: React.FC = () => {
             isOpen={Boolean(activeFlashcardLeaf)}
             onClose={() => setActiveFlashcardLeaf(null)}
             syllabusId={activeSyllabus.syllabus.id}
+            syllabusTitle={activeSyllabus.syllabus.title}
+            nodeId={activeFlashcardScope?.moduleId ?? null}
+            nodeTitle={activeFlashcardScope?.moduleTitle ?? null}
             leafId={activeFlashcardLeaf.leafId}
             leafTitle={activeFlashcardLeaf.leafTitle}
             onRatingSubmitted={refreshList}

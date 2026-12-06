@@ -1148,6 +1148,86 @@ export async function deleteStudyFlashcard(
   return handleResponse<{ deleted: boolean; card_id: number }>(res);
 }
 
+export interface FlashcardExportArtifact {
+  content: Blob;
+  filename: string;
+  mimeType: string;
+}
+
+function parseAttachmentFilename(
+  contentDisposition: string | null,
+  fallbackFilename: string
+): string {
+  if (!contentDisposition) return fallbackFilename;
+  const match = contentDisposition.match(/filename="?([^";\r\n]+)"?/i);
+  if (match && match[1]) {
+    const candidate = match[1].trim();
+    if (candidate) return candidate;
+  }
+  return fallbackFilename;
+}
+
+async function fetchFlashcardExportArtifact(
+  syllabusId: string,
+  format: 'csv' | 'apkg',
+  nodeId?: string,
+  signal?: AbortSignal
+): Promise<FlashcardExportArtifact> {
+  const params = new URLSearchParams();
+  if (nodeId && nodeId.trim() !== '') {
+    params.append('node_id', nodeId.trim());
+  }
+  const query = params.toString() ? `?${params.toString()}` : '';
+  const url = `${API_BASE}/syllabus/${encodeURIComponent(syllabusId)}/flashcards/export/${format}${query}`;
+
+  const res = await fetch(url, { signal });
+  if (!res.ok) {
+    let errorMessage = `Failed to export flashcards (${res.status})`;
+    let errorType = 'HttpError';
+    try {
+      const data = await res.json();
+      if (data?.detail) {
+        errorMessage = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+      }
+      if (data?.error_type) {
+        errorType = data.error_type;
+      }
+    } catch {
+      if (res.statusText) {
+        errorMessage = `${errorMessage}: ${res.statusText}`;
+      }
+    }
+    throw new ApiError(res.status, errorMessage, errorType);
+  }
+
+  const content = await res.blob();
+  const defaultMime =
+    format === 'csv' ? 'text/csv; charset=utf-8' : 'application/octet-stream';
+  const mimeType = res.headers.get('content-type') || defaultMime;
+  const filename = parseAttachmentFilename(
+    res.headers.get('content-disposition'),
+    `syllabus-flashcards.${format}`
+  );
+
+  return { content, filename, mimeType };
+}
+
+export async function downloadFlashcardsCsv(
+  syllabusId: string,
+  nodeId?: string,
+  signal?: AbortSignal
+): Promise<FlashcardExportArtifact> {
+  return fetchFlashcardExportArtifact(syllabusId, 'csv', nodeId, signal);
+}
+
+export async function downloadFlashcardsApkg(
+  syllabusId: string,
+  nodeId?: string,
+  signal?: AbortSignal
+): Promise<FlashcardExportArtifact> {
+  return fetchFlashcardExportArtifact(syllabusId, 'apkg', nodeId, signal);
+}
+
 export async function logStudySession(
   syllabusId: string,
   payload: StudySessionCreate,

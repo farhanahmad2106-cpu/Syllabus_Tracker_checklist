@@ -60,6 +60,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 19 — Cycle B: Natural-Language Syllabus Q&A with Inline Citation Deep-Links](#-phase-19--cycle-b-natural-language-syllabus-qa-with-inline-citation-deep-links)
 - [Phase 19 — Cycle C: Exportable PDF & Markdown Semester Progress and Mastery Report Cards](#-phase-19--cycle-c-exportable-pdf--markdown-semester-progress-and-mastery-report-cards)
 - [Phase 21 — Cycle A: Native Android Google Sign-In](#-phase-21--cycle-a-native-android-google-sign-in)
+- [Phase 21 — Cycle B: Anki & CSV Flashcard Export](#-phase-21--cycle-b-anki--csv-flashcard-export)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -1943,6 +1944,64 @@ npm --prefix frontend run test:e2e
 | Account picker cancelled | User dismissed the native Android Credential Manager sheet | Handled gracefully without an error banner; user can tap **Continue with Google** again. |
 | WebView Google GIS restrictions (`disallowed_useragent`) | Attempting to run Web GIS popups inside an Android WebView | Native Android automatically uses `@capgo/capacitor-social-login` Credential Manager instead of `google.accounts.id`. |
 | Backend token verification failure (`401`) | Expired Google ID token, invalid signature, unverified email, or wrong issuer | Check device clock accuracy, ensure Google account email is verified, and confirm backend network access to Google's public JWKS certificates. |
+
+---
+
+## 🗂️ Phase 21 — Cycle B: Anki & CSV Flashcard Export
+
+**Phase 21 — Cycle B** adds production-grade flashcard deck export for the grounded SM-2 flashcard system in two portable formats: genuine **Anki 2.1 `.apkg`** packages and **UTF-8 CSV (`.csv`)**, across three hierarchical scopes.
+
+### Supported Formats
+
+- **Anki `.apkg`** — Standard Anki 2.1-compatible ZIP archive (`collection.anki2` SQLite `ver=11` + `media` JSON manifest) generated strictly in memory using Python's standard `sqlite3`, `io.BytesIO`, and `zipfile`. Uses a dedicated `Syllabus Tracker Basic` note type (`Front`, `Back`), HTML-escaped card content, hierarchical deck names (`<Syllabus>`, `<Syllabus>::<Subject>`, `<Syllabus>::<Subject>::<Module>`), Anki-normalized tags (`Syllabus::...`, `Subject::...`, `Module::...`), and informational SM-2 metadata without fabricating Anki `revlog` history.
+- **CSV `.csv`** — UTF-8 with BOM (`utf-8-sig`) spreadsheet-compatible export with `Front`, `Back`, `Tags`, `Subject`, `Module`, `Difficulty`, `SM2_Interval_Days`, `SM2_Ease_Factor`, `SM2_Repetitions`, and `SM2_Next_Review` columns, standard RFC-style CSV quoting, and spreadsheet formula-injection sanitization (`=`, `+`, `-`, `@`, and leading whitespace/control characters prefixed safely with `'`).
+
+### Export Scopes
+
+| Scope | Query Parameter | Deck Name / Scope Behavior |
+|---|---|---|
+| **Entire Syllabus** | *(omitted)* | All enrolled flashcards across the authorized syllabus (`<Syllabus Name>`) |
+| **Tier-3 Subject** | `node_id=<subject_id>` | Enrolled flashcards under the selected Subject and its descendant Modules (`<Syllabus Name>::<Subject Name>`) |
+| **Tier-4 Module** | `node_id=<module_id>` | Enrolled flashcards under the selected Module and its descendant Subtopics (`<Syllabus Name>::<Subject Name>::<Module Name>`) |
+
+Unsupported hierarchy tiers (Tier-1 Year, Tier-2 Semester, Tier-5 Subtopic), nonexistent nodes, cross-syllabus nodes, and unenrolled/excluded/pending electives are rejected cleanly (`422`).
+
+### Endpoints
+
+- `GET /api/syllabus/{syllabus_id}/flashcards/export/csv`
+  - **Optional query parameter:** `node_id` (Tier-3 Subject ID or Tier-4 Module ID)
+  - **Authentication:** Uses existing `get_verified_syllabus` ownership enforcement (`404` on nonexistent or cross-user syllabi; `401` when `AUTH_REQUIRED=True` and unauthenticated).
+  - **Response Media Type:** `text/csv; charset=utf-8` with `Content-Disposition: attachment; filename="<safe-name>-flashcards.csv"`.
+- `GET /api/syllabus/{syllabus_id}/flashcards/export/apkg`
+  - **Optional query parameter:** `node_id` (Tier-3 Subject ID or Tier-4 Module ID)
+  - **Authentication:** Identical `get_verified_syllabus` ownership enforcement.
+  - **Response Media Type:** `application/octet-stream` with `Content-Disposition: attachment; filename="<safe-name>-flashcards.apkg"`.
+- **Error Responses:** `404` (missing/unauthorized syllabus), `422` (invalid/unsupported/unenrolled `node_id` or empty eligible deck), `413` (exceeds `MAX_EXPORT_FLASHCARDS=5000`, `MAX_EXPORT_FIELD_CHARS=32768`, or `MAX_EXPORT_RESPONSE_BYTES=10 MiB`), sanitized `500` on unexpected internal failure.
+
+### Anki Import Instructions (`.apkg`)
+
+1. Click **Export Anki (.apkg)** in **FlashcardDeckModal** (Module/Subject scoped) or **Export & Backup → Export Anki (.apkg)** (entire syllabus).
+2. Open **Anki Desktop** (or AnkiDroid / AnkiMobile).
+3. Choose **File → Import** and select the downloaded `*-flashcards.apkg` file.
+4. Verify the imported deck hierarchy, `Syllabus Tracker Basic` cards, and academic tags.
+5. **Scheduling Note:** Imported Anki cards start in Anki's **New** card queue without fabricated Anki `revlog` entries; Syllabus Tracker's SM-2 metadata (`Interval`, `Ease`, `Repetitions`, `Next Review`) is preserved inside each card's informational footer and in the CSV metadata columns, not synchronized as live cross-app scheduling state.
+
+### CSV Import Instructions (Anki & Quizlet)
+
+- **Anki Desktop CSV Import:**
+  1. Choose **File → Import** and select the `.csv` file.
+  2. Confirm comma delimiter and header handling, then map **Front → Front**, **Back → Back**, and **Tags → Tags** (optional metadata columns `Subject`, `Module`, `SM2_*` can be ignored or mapped to custom fields).
+- **Quizlet Import:**
+  1. Create a new study set → **Import from Word, Excel, Google Docs, etc.** (or upload CSV).
+  2. Map **Front → Term** and **Back → Definition**.
+  3. **Limitation:** Quizlet does not natively preserve Anki hierarchical tags or Syllabus Tracker SM-2 scheduling metadata (`SM2_Interval_Days`, `SM2_Ease_Factor`, `SM2_Repetitions`, `SM2_Next_Review`).
+
+### Security, Read-Only & Zero-File-Bucket Guarantees
+
+- **Multi-Tenant Ownership:** Enforced via `get_verified_syllabus` and `user_id` checks; cross-user requests always return `404` without revealing resource existence.
+- **Canonical Elective Exclusion:** Reuses `is_subject_enrolled` so `excluded`, `pending`, and `is_enrolled=False` elective flashcards never appear in exports while remaining untouched in the database.
+- **Strictly Read-Only:** Exporting never mutates `StudyFlashcard`, `RevisionSchedule`, `LeafCompletionRecord`, SM-2 intervals, ease factors, repetition counts, or academic hierarchy records.
+- **Zero-File-Bucket In-Memory Generation:** Generated strictly in backend memory (`sqlite3.connect(":memory:")` + `conn.serialize()`, `io.BytesIO`, `io.StringIO`, `zipfile.ZipFile`) with zero backend disk files or cloud storage buckets; frontend delivery reuses `downloadOrShareFile` (`exportAndShareFile`) for Web downloads and Capacitor native share sheets.
 
 ---
 

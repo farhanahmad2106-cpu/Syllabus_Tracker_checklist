@@ -1,8 +1,9 @@
 import '../setupTests';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { FlashcardDeckModal } from '../components/FlashcardDeckModal';
 import * as api from '../lib/api';
+import * as nativeBridge from '../lib/nativeBridge';
 import type { StudyFlashcard, FlashcardGenerationResponse, ReviewRatingResponse } from '../types/syllabus';
 
 vi.mock('../lib/api', () => ({
@@ -10,6 +11,16 @@ vi.mock('../lib/api', () => ({
   generateTopicFlashcards: vi.fn(),
   deleteStudyFlashcard: vi.fn(),
   submitRevisionReview: vi.fn(),
+  downloadFlashcardsApkg: vi.fn(),
+  downloadFlashcardsCsv: vi.fn(),
+}));
+
+vi.mock('../lib/nativeBridge', () => ({
+  exportAndShareFile: vi.fn().mockResolvedValue('downloaded'),
+  downloadOrShareFile: vi.fn().mockResolvedValue('downloaded'),
+  sanitizeExportFilename: vi.fn((raw: string, ext: string) =>
+    raw.endsWith(`.${ext}`) ? raw : `${raw}.${ext}`
+  ),
 }));
 
 describe('FlashcardDeckModal Component', () => {
@@ -211,5 +222,202 @@ describe('FlashcardDeckModal Component', () => {
       expect(api.deleteStudyFlashcard).toHaveBeenCalledWith(mockSyllabusId, 1);
       expect(screen.getByText(/Card 1 of 1/i)).toBeInTheDocument();
     });
+  });
+
+  it('renders Anki (.apkg) and CSV export buttons and exports scoped Module deck via downloadOrShareFile', async () => {
+    vi.mocked(api.fetchStudyFlashcards).mockResolvedValueOnce(sampleCards);
+    const apkgBlob = new Blob(['PK-mock-apkg'], { type: 'application/octet-stream' });
+    vi.mocked(api.downloadFlashcardsApkg).mockResolvedValueOnce({
+      content: apkgBlob,
+      filename: 'CS301_Memory_Management-flashcards.apkg',
+      mimeType: 'application/octet-stream',
+    });
+
+    render(
+      <FlashcardDeckModal
+        isOpen={true}
+        onClose={vi.fn()}
+        syllabusId={mockSyllabusId}
+        syllabusTitle="Operating Systems"
+        nodeId="mod_mem_1"
+        nodeTitle="Memory Management"
+        leafId={mockLeafId}
+        leafTitle={mockLeafTitle}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Card 1 of 2/i)).toBeInTheDocument();
+    });
+
+    const apkgBtn = screen.getByRole('button', { name: /Export Anki \(\.apkg\)/i });
+    const csvBtn = screen.getByRole('button', { name: /Export CSV/i });
+    expect(apkgBtn).toBeInTheDocument();
+    expect(csvBtn).toBeInTheDocument();
+
+    fireEvent.click(apkgBtn);
+
+    await waitFor(() => {
+      expect(api.downloadFlashcardsApkg).toHaveBeenCalledWith(mockSyllabusId, 'mod_mem_1');
+      expect(nativeBridge.downloadOrShareFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filename: 'CS301_Memory_Management-flashcards.apkg',
+          mimeType: 'application/octet-stream',
+          content: apkgBlob,
+        })
+      );
+      expect(screen.getByText(/Exported CS301_Memory_Management-flashcards\.apkg/i)).toBeInTheDocument();
+    });
+  });
+
+  it('exports syllabus-wide CSV omitting node_id when modal has no Subject/Module scope', async () => {
+    vi.mocked(api.fetchStudyFlashcards).mockResolvedValueOnce(sampleCards);
+    const csvBlob = new Blob(['Front,Back\nQ,A\n'], { type: 'text/csv; charset=utf-8' });
+    vi.mocked(api.downloadFlashcardsCsv).mockResolvedValueOnce({
+      content: csvBlob,
+      filename: 'Operating_Systems-flashcards.csv',
+      mimeType: 'text/csv; charset=utf-8',
+    });
+
+    render(
+      <FlashcardDeckModal
+        isOpen={true}
+        onClose={vi.fn()}
+        syllabusId={mockSyllabusId}
+        syllabusTitle="Operating Systems"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Card 1 of 2/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    await waitFor(() => {
+      expect(api.downloadFlashcardsCsv).toHaveBeenCalledWith(mockSyllabusId, undefined);
+      expect(nativeBridge.downloadOrShareFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filename: 'Operating_Systems-flashcards.csv',
+          mimeType: 'text/csv; charset=utf-8',
+          content: csvBlob,
+        })
+      );
+    });
+  });
+
+  it('shows loading state and prevents duplicate concurrent export requests', async () => {
+    vi.mocked(api.fetchStudyFlashcards).mockResolvedValueOnce(sampleCards);
+    let resolveExport!: (val: api.FlashcardExportArtifact) => void;
+    vi.mocked(api.downloadFlashcardsApkg).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveExport = resolve;
+        })
+    );
+
+    render(
+      <FlashcardDeckModal
+        isOpen={true}
+        onClose={vi.fn()}
+        syllabusId={mockSyllabusId}
+        nodeId="subj_os"
+        nodeTitle="Operating Systems"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Card 1 of 2/i)).toBeInTheDocument();
+    });
+
+    const apkgBtn = screen.getByTestId('export-flashcards-apkg-btn');
+    const csvBtn = screen.getByTestId('export-flashcards-csv-btn');
+
+    fireEvent.click(apkgBtn);
+    fireEvent.click(apkgBtn);
+    fireEvent.click(csvBtn);
+
+    expect(api.downloadFlashcardsApkg).toHaveBeenCalledTimes(1);
+    expect(api.downloadFlashcardsCsv).not.toHaveBeenCalled();
+    expect(apkgBtn).toBeDisabled();
+    expect(apkgBtn).toHaveAttribute('aria-busy', 'true');
+    expect(csvBtn).toBeDisabled();
+    expect(screen.getByText('Exporting...')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveExport({
+        content: new Blob(['apkg']),
+        filename: 'os-flashcards.apkg',
+        mimeType: 'application/octet-stream',
+      });
+    });
+
+    await waitFor(() => {
+      expect(apkgBtn).not.toBeDisabled();
+      expect(csvBtn).not.toBeDisabled();
+    });
+  });
+
+  it('displays accessible error feedback on API failure or native share failure and allows retry', async () => {
+    vi.mocked(api.fetchStudyFlashcards).mockResolvedValueOnce(sampleCards);
+    vi.mocked(api.downloadFlashcardsCsv).mockRejectedValueOnce(new Error('Server limit exceeded'));
+
+    render(
+      <FlashcardDeckModal
+        isOpen={true}
+        onClose={vi.fn()}
+        syllabusId={mockSyllabusId}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Card 1 of 2/i)).toBeInTheDocument();
+    });
+
+    const csvBtn = screen.getByTestId('export-flashcards-csv-btn');
+    fireEvent.click(csvBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Server limit exceeded');
+      expect(csvBtn).not.toBeDisabled();
+    });
+
+    // Now API succeeds, but native bridge share/download fails
+    vi.mocked(api.downloadFlashcardsCsv).mockResolvedValueOnce({
+      content: new Blob(['csv']),
+      filename: 'deck-flashcards.csv',
+      mimeType: 'text/csv; charset=utf-8',
+    });
+    vi.mocked(nativeBridge.downloadOrShareFile).mockRejectedValueOnce(new Error('Native share failed'));
+
+    fireEvent.click(csvBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Native share failed');
+      expect(csvBtn).not.toBeDisabled();
+    });
+  });
+
+  it('displays helpful feedback when attempting to export an empty deck', async () => {
+    vi.mocked(api.fetchStudyFlashcards).mockResolvedValueOnce([]);
+
+    render(
+      <FlashcardDeckModal
+        isOpen={true}
+        onClose={vi.fn()}
+        syllabusId={mockSyllabusId}
+        leafId={mockLeafId}
+        leafTitle={mockLeafTitle}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/No flashcards yet/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('export-flashcards-apkg-btn'));
+
+    expect(api.downloadFlashcardsApkg).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/No flashcards in this deck to export yet/i);
   });
 });

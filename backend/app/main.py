@@ -223,6 +223,14 @@ from backend.app.services.study_assistant import (
     ask_study_assistant,
     generate_topic_flashcards,
 )
+from backend.app.services.anki_export import (
+    EmptyFlashcardExportError,
+    FlashcardExportIntegrityError,
+    FlashcardExportScopeError,
+    FlashcardExportTooLargeError,
+    export_flashcards_apkg,
+    export_flashcards_csv,
+)
 from backend.app.services.question_generator import generate_grounded_practice_questions
 from backend.app.services.study_agenda import (
     compute_daily_study_agenda,
@@ -2726,6 +2734,94 @@ def delete_study_flashcard_endpoint(
         )
     session.commit()
     return {"deleted": True, "card_id": card_id}
+
+
+def _execute_flashcard_export(
+    *,
+    syllabus_id: str,
+    node_id: Optional[str],
+    current_user: Optional[UserRecord],
+    session: Session,
+    exporter_fn,
+    media_type: str,
+) -> Response:
+    """Shared authorization, bounded export invocation, and sanitized HTTP error mapping."""
+    rec = get_verified_syllabus(syllabus_id, current_user=current_user, session=session)
+    user_id = current_user.id if current_user else None
+
+    try:
+        payload_bytes, filename = exporter_fn(
+            session=session,
+            syllabus_id=rec.id,
+            node_id=node_id,
+            user_id=user_id,
+        )
+    except SyllabusNotFoundError:
+        raise
+    except (FlashcardExportScopeError, EmptyFlashcardExportError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except FlashcardExportTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+    except FlashcardExportIntegrityError as exc:
+        logger.error("Flashcard export integrity failure for syllabus=%s: %s", rec.id, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to generate flashcard export package.",
+        ) from exc
+    except Exception as exc:
+        logger.exception("Unexpected flashcard export error for syllabus=%s: %s", rec.id, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to export flashcards.",
+        ) from exc
+
+    return Response(
+        content=payload_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/syllabus/{syllabus_id}/flashcards/export/csv")
+def export_flashcards_csv_endpoint(
+    syllabus_id: str,
+    node_id: Optional[str] = Query(default=None),
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """Export enrolled flashcards and SM-2 metadata as UTF-8 CSV (syllabus, Subject, or Module scope)."""
+    return _execute_flashcard_export(
+        syllabus_id=syllabus_id,
+        node_id=node_id,
+        current_user=current_user,
+        session=session,
+        exporter_fn=export_flashcards_csv,
+        media_type="text/csv; charset=utf-8",
+    )
+
+
+@app.get("/api/syllabus/{syllabus_id}/flashcards/export/apkg")
+def export_flashcards_apkg_endpoint(
+    syllabus_id: str,
+    node_id: Optional[str] = Query(default=None),
+    current_user: Optional[UserRecord] = Depends(get_current_user_optional),
+    session: Session = Depends(get_db),
+):
+    """Export enrolled flashcards as an Anki 2.1 compatible .apkg package (syllabus, Subject, or Module scope)."""
+    return _execute_flashcard_export(
+        syllabus_id=syllabus_id,
+        node_id=node_id,
+        current_user=current_user,
+        session=session,
+        exporter_fn=export_flashcards_apkg,
+        media_type="application/octet-stream",
+    )
 
 
 @app.post(

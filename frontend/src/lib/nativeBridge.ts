@@ -383,6 +383,11 @@ export async function exportAndShareFile(
 }
 
 /**
+ * Alias for `exportAndShareFile` supporting unified browser download and native Capacitor share flows.
+ */
+export const downloadOrShareFile = exportAndShareFile;
+
+/**
  * Shares a text summary or academic link across native and browser sharing platforms.
  */
 export async function shareSummary(options: {
