@@ -181,7 +181,8 @@ jobs:
           packages: platform-tools platforms;android-35 build-tools;35.0.0 cmdline-tools;latest
 
       - name: Synchronize Web Assets with Android Platform
-        run: npx --prefix frontend cap sync android
+        working-directory: frontend
+        run: npx cap sync android
 
       # =========================================================================
       # 7. Compile Android Release APK and AAB

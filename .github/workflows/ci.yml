@@ -140,7 +140,8 @@ jobs:
         run: npm --prefix frontend ci
 
       - name: Synchronize web application to Android Capacitor project
-        run: npx --prefix frontend cap sync android
+        working-directory: frontend
+        run: npx cap sync android
 
       - name: Make Gradle wrapper executable
         run: chmod +x frontend/android/gradlew
