@@ -2359,3 +2359,139 @@ class ProgressReportCardResponse(BaseModel):
     notes_included: bool = False
     metric_availability: Dict[str, str] = Field(default_factory=dict)
     markdown_content: str
+
+
+# =============================================================================
+# Phase 21 Cycle C: Peer Study Groups & Opt-In Accountability Leaderboards
+# =============================================================================
+
+StudyGroupRole = Literal["owner", "member"]
+
+
+class StudyGroupCreateRequest(BaseModel):
+    """Request payload to create a private study group."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    name: str = Field(..., min_length=1, max_length=80, description="Study group name (1-80 characters)")
+    description: Optional[str] = Field(default=None, max_length=240, description="Optional group description (0-240 characters)")
+    max_members: int = Field(default=25, ge=2, le=50, description="Maximum allowed members (2-50, default 25)")
+
+    @field_validator("name")
+    @classmethod
+    def validate_group_name(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Group name cannot be empty or whitespace only.")
+        if len(s) > 80:
+            raise ValueError("Group name cannot exceed 80 characters.")
+        return s
+
+    @field_validator("description")
+    @classmethod
+    def validate_group_description(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            return None
+        if len(s) > 240:
+            raise ValueError("Group description cannot exceed 240 characters.")
+        return s
+
+
+class StudyGroupJoinRequest(BaseModel):
+    """Request payload to join a study group via an 8-character invitation code."""
+    model_config = ConfigDict(strict=False, extra="forbid")
+
+    invite_code: str = Field(..., min_length=1, max_length=32, description="8-character invitation code")
+
+    @field_validator("invite_code")
+    @classmethod
+    def validate_invite_code(cls, v: str) -> str:
+        import re
+
+        normalized = v.strip().upper()
+        if not normalized:
+            raise ValueError("Invitation code cannot be empty.")
+        if not re.fullmatch(r"[A-Z0-9]{8}", normalized):
+            raise ValueError("Invitation code must be exactly 8 alphanumeric characters.")
+        return normalized
+
+
+class StudyGroupConsentUpdateRequest(BaseModel):
+    """Request payload to update the requesting user's leaderboard opt-in consent."""
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    leaderboard_opt_in: bool = Field(..., description="Explicit consent to appear on this group's leaderboard")
+
+
+class StudyGroupSummary(BaseModel):
+    """Safe study group summary returned only to active group members."""
+    model_config = ConfigDict(strict=False)
+
+    id: str
+    name: str
+    description: Optional[str] = None
+    member_count: int = Field(..., ge=1)
+    max_members: int = Field(..., ge=2, le=50)
+    role: StudyGroupRole
+    leaderboard_opt_in: bool
+    created_at: datetime
+    invite_code: Optional[str] = None
+
+
+class StudyGroupLeaderboardEntry(BaseModel):
+    """Privacy-preserving opted-in participant entry on a study group leaderboard."""
+    model_config = ConfigDict(strict=False)
+
+    rank: int = Field(..., ge=1)
+    display_name: str
+    avatar_url: Optional[str] = None
+    role: StudyGroupRole
+    joined_at: datetime
+    weekly_focus_minutes: int = Field(..., ge=0)
+    mastery_percent: float = Field(..., ge=0.0, le=100.0)
+    streak_days: int = Field(..., ge=0)
+    mock_exams_completed: int = Field(..., ge=0)
+    is_current_user: bool
+
+
+class StudyGroupLeaderboardResponse(BaseModel):
+    """Group leaderboard response containing only explicitly opted-in participants."""
+    model_config = ConfigDict(strict=False)
+
+    group: StudyGroupSummary
+    current_user_opt_in: bool
+    opted_in_count: int = Field(..., ge=0)
+    ranking_policy: str = "deterministic_ordinal"
+    entries: List[StudyGroupLeaderboardEntry] = Field(default_factory=list)
+
+
+class StudyGroupInviteRotationResponse(BaseModel):
+    """Response returned to group owner after rotating the invitation code."""
+    model_config = ConfigDict(strict=False)
+
+    group_id: str
+    invite_code: str
+    updated_at: datetime
+
+
+class StudyGroupLeaveResponse(BaseModel):
+    """Response returned when leaving a study group."""
+    model_config = ConfigDict(strict=False)
+
+    group_id: str
+    left: bool = True
+    group_deleted: bool = False
+    new_owner_promoted: bool = False
+    message: str
+
+
+class StudyGroupConsentUpdateResponse(BaseModel):
+    """Response returned after updating leaderboard participation consent."""
+    model_config = ConfigDict(strict=False)
+
+    group_id: str
+    leaderboard_opt_in: bool
+    updated_at: datetime
+

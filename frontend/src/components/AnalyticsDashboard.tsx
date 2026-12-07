@@ -19,6 +19,7 @@ import {
   Compass,
   Timer,
   FileQuestion,
+  Users,
 } from 'lucide-react';
 import {
   exportSyllabusIcs,
@@ -43,6 +44,9 @@ const RemediationPlanModal = React.lazy(() =>
 );
 const ProgressReportModal = React.lazy(() =>
   import('./ProgressReportModal').then((m) => ({ default: m.ProgressReportModal }))
+);
+const StudyGroupsModal = React.lazy(() =>
+  import('./StudyGroupsModal').then((m) => ({ default: m.StudyGroupsModal }))
 );
 import type {
   AcademicPlanResponse,
@@ -83,6 +87,7 @@ interface AnalyticsDashboardProps {
   onNavigateToCrossSyllabusNode?: (syllabusId: string, nodeId: string) => void;
   onOpenReminders?: () => void;
   onOpenProgressReport?: () => void;
+  onOpenStudyGroups?: () => void;
 }
 
 
@@ -105,6 +110,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   onNavigateToCrossSyllabusNode,
   onOpenReminders,
   onOpenProgressReport,
+  onOpenStudyGroups,
 }) => {
   const [dashboardTab, setDashboardTab] = useState<'overview' | 'map'>('overview');
   const [analytics, setAnalytics] = useState<SyllabusAnalytics | null>(null);
@@ -130,6 +136,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   const [calendarSyncFeedback, setCalendarSyncFeedback] = useState<string | null>(null);
   const [isRemediationModalOpen, setIsRemediationModalOpen] = useState<boolean>(false);
   const [isLocalReportModalOpen, setIsLocalReportModalOpen] = useState<boolean>(false);
+  const [isLocalStudyGroupsOpen, setIsLocalStudyGroupsOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (academicPlanProp) {
@@ -481,21 +488,39 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          data-testid="analytics-export-report-btn"
-          onClick={() => {
-            if (onOpenProgressReport) {
-              onOpenProgressReport();
-            } else {
-              setIsLocalReportModalOpen(true);
-            }
-          }}
-          className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-        >
-          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Export Report Card</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="analytics-study-groups-btn"
+            onClick={() => {
+              if (onOpenStudyGroups) {
+                onOpenStudyGroups();
+              } else {
+                setIsLocalStudyGroupsOpen(true);
+              }
+            }}
+            className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Study Groups</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="analytics-export-report-btn"
+            onClick={() => {
+              if (onOpenProgressReport) {
+                onOpenProgressReport();
+              } else {
+                setIsLocalReportModalOpen(true);
+              }
+            }}
+            className="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Export Report Card</span>
+          </button>
+        </div>
       </div>
 
       {dashboardTab === 'map' ? (
@@ -1711,6 +1736,16 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             onClose={() => setIsLocalReportModalOpen(false)}
             syllabusId={syllabusId}
             syllabusTitle={syllabusTitle}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Phase 21 Cycle C: Fallback Study Groups Modal when rendered standalone without App parent */}
+      {!onOpenStudyGroups && isLocalStudyGroupsOpen && (
+        <React.Suspense fallback={null}>
+          <StudyGroupsModal
+            isOpen={isLocalStudyGroupsOpen}
+            onClose={() => setIsLocalStudyGroupsOpen(false)}
           />
         </React.Suspense>
       )}

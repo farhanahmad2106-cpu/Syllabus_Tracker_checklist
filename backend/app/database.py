@@ -31,6 +31,8 @@ from backend.app.models import (
     RevisionEvent,
     RevisionSchedule,
     StudyFlashcard,
+    StudyGroupMemberRecord,
+    StudyGroupRecord,
     StudySessionEvent,
     SubjectAcademicPlan,
     SyllabusRecord,
@@ -353,6 +355,72 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
 
     except Exception:
         pass
+
+    # Phase 21 Cycle C: Transactional idempotent migration for Peer Study Groups
+    migrate_study_groups_schema(target_engine)
+
+
+def migrate_study_groups_schema(target_engine: Engine) -> None:
+    """Idempotently create study_groups and study_group_members tables and indexes."""
+    with target_engine.begin() as conn:
+        sg_check = conn.execute(
+            text("SELECT name FROM sqlite_master WHERE type='table' AND name='study_groups'")
+        )
+        if not sg_check.fetchone():
+            StudyGroupRecord.__table__.create(bind=conn, checkfirst=True)
+        else:
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_study_groups_invite_code ON study_groups (invite_code)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_study_groups_owner_user_id ON study_groups (owner_user_id)"
+                )
+            )
+
+        sgm_check = conn.execute(
+            text("SELECT name FROM sqlite_master WHERE type='table' AND name='study_group_members'")
+        )
+        if not sgm_check.fetchone():
+            StudyGroupMemberRecord.__table__.create(bind=conn, checkfirst=True)
+        else:
+            sgm_cols = [
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(study_group_members)")).fetchall()
+            ]
+            if "leaderboard_opt_in" not in sgm_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE study_group_members ADD COLUMN leaderboard_opt_in BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_study_group_members_group_id ON study_group_members (group_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_study_group_members_user_id ON study_group_members (user_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_study_group_members_group_opt_in ON study_group_members (group_id, leaderboard_opt_in)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_study_group_members_group_user ON study_group_members (group_id, user_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_study_group_members_single_owner ON study_group_members (group_id) WHERE role = 'owner'"
+                )
+            )
 
 
 def get_db() -> Generator[Session, None, None]:

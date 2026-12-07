@@ -1367,3 +1367,76 @@ export interface ProgressReportCardResponse {
   metric_availability: Record<string, string>;
   markdown_content: string;
 }
+
+// =========================================================================
+// Phase 21 Cycle C: Peer Study Groups & Opt-In Accountability Leaderboards
+// =========================================================================
+
+export type StudyGroupRole = 'owner' | 'member';
+
+export interface StudyGroupCreateRequest {
+  name: string;
+  description?: string | null;
+  max_members?: number;
+}
+
+export interface StudyGroupJoinRequest {
+  invite_code: string;
+}
+
+export interface StudyGroupConsentUpdateRequest {
+  leaderboard_opt_in: boolean;
+}
+
+export interface StudyGroupSummary {
+  id: string;
+  name: string;
+  description?: string | null;
+  member_count: number;
+  max_members: number;
+  role: StudyGroupRole;
+  leaderboard_opt_in: boolean;
+  created_at: string;
+  invite_code?: string | null;
+}
+
+export interface StudyGroupLeaderboardEntry {
+  rank: number;
+  display_name: string;
+  avatar_url?: string | null;
+  role: StudyGroupRole;
+  joined_at: string;
+  weekly_focus_minutes: number;
+  mastery_percent: number;
+  streak_days: number;
+  mock_exams_completed: number;
+  is_current_user: boolean;
+}
+
+export interface StudyGroupLeaderboardResponse {
+  group: StudyGroupSummary;
+  current_user_opt_in: boolean;
+  opted_in_count: number;
+  ranking_policy: string;
+  entries: StudyGroupLeaderboardEntry[];
+}
+
+export interface StudyGroupInviteRotationResponse {
+  group_id: string;
+  invite_code: string;
+  updated_at: string;
+}
+
+export interface StudyGroupLeaveResponse {
+  group_id: string;
+  left: boolean;
+  group_deleted: boolean;
+  new_owner_promoted: boolean;
+  message: string;
+}
+
+export interface StudyGroupConsentUpdateResponse {
+  group_id: string;
+  leaderboard_opt_in: boolean;
+  updated_at: string;
+}

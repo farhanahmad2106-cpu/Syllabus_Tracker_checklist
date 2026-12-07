@@ -45,6 +45,12 @@ import type {
   StartUploadResponse,
   StudyAssistantRequest,
   StudyFlashcard,
+  StudyGroupConsentUpdateResponse,
+  StudyGroupCreateRequest,
+  StudyGroupInviteRotationResponse,
+  StudyGroupLeaderboardResponse,
+  StudyGroupLeaveResponse,
+  StudyGroupSummary,
   StudySessionCreate,
   StudySessionEventResponse,
   SubjectAcademicPlanUpdate,
@@ -1658,4 +1664,103 @@ export async function fetchProgressReportCardMarkdown(
   const match = disp.match(/filename="?([^"]+)"?/i);
   const filename = match?.[1] || 'syllabus-progress-report.md';
   return { content, filename };
+}
+
+// =========================================================================
+// Phase 21 Cycle C: Peer Study Groups & Opt-In Accountability Leaderboards
+// =========================================================================
+
+export async function createStudyGroup(
+  payload: StudyGroupCreateRequest,
+  signal?: AbortSignal
+): Promise<StudyGroupSummary> {
+  const res = await fetch(`${API_BASE}/study-groups`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  return handleResponse<StudyGroupSummary>(res);
+}
+
+export async function joinStudyGroup(
+  inviteCode: string,
+  signal?: AbortSignal
+): Promise<StudyGroupSummary> {
+  const res = await fetch(`${API_BASE}/study-groups/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ invite_code: inviteCode }),
+    signal,
+  });
+  return handleResponse<StudyGroupSummary>(res);
+}
+
+export async function fetchStudyGroups(
+  signal?: AbortSignal
+): Promise<StudyGroupSummary[]> {
+  const res = await fetch(`${API_BASE}/study-groups`, {
+    method: 'GET',
+    signal,
+  });
+  return handleResponse<StudyGroupSummary[]>(res);
+}
+
+export async function fetchStudyGroupLeaderboard(
+  groupId: string,
+  signal?: AbortSignal
+): Promise<StudyGroupLeaderboardResponse> {
+  const res = await fetch(
+    `${API_BASE}/study-groups/${encodeURIComponent(groupId)}/leaderboard`,
+    {
+      method: 'GET',
+      signal,
+    }
+  );
+  return handleResponse<StudyGroupLeaderboardResponse>(res);
+}
+
+export async function rotateStudyGroupCode(
+  groupId: string,
+  signal?: AbortSignal
+): Promise<StudyGroupInviteRotationResponse> {
+  const res = await fetch(
+    `${API_BASE}/study-groups/${encodeURIComponent(groupId)}/rotate-code`,
+    {
+      method: 'POST',
+      signal,
+    }
+  );
+  return handleResponse<StudyGroupInviteRotationResponse>(res);
+}
+
+export async function leaveStudyGroup(
+  groupId: string,
+  signal?: AbortSignal
+): Promise<StudyGroupLeaveResponse> {
+  const res = await fetch(
+    `${API_BASE}/study-groups/${encodeURIComponent(groupId)}/leave`,
+    {
+      method: 'DELETE',
+      signal,
+    }
+  );
+  return handleResponse<StudyGroupLeaveResponse>(res);
+}
+
+export async function updateStudyGroupConsent(
+  groupId: string,
+  leaderboardOptIn: boolean,
+  signal?: AbortSignal
+): Promise<StudyGroupConsentUpdateResponse> {
+  const res = await fetch(
+    `${API_BASE}/study-groups/${encodeURIComponent(groupId)}/consent`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leaderboard_opt_in: leaderboardOptIn }),
+      signal,
+    }
+  );
+  return handleResponse<StudyGroupConsentUpdateResponse>(res);
 }

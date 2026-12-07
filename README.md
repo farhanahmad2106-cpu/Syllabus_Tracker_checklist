@@ -61,6 +61,7 @@ Built with a privacy-conscious, local-first architecture, the platform combines 
 - [Phase 19 — Cycle C: Exportable PDF & Markdown Semester Progress and Mastery Report Cards](#-phase-19--cycle-c-exportable-pdf--markdown-semester-progress-and-mastery-report-cards)
 - [Phase 21 — Cycle A: Native Android Google Sign-In](#-phase-21--cycle-a-native-android-google-sign-in)
 - [Phase 21 — Cycle B: Anki & CSV Flashcard Export](#-phase-21--cycle-b-anki--csv-flashcard-export)
+- [Phase 21 — Cycle C: Peer Study Groups & Opt-In Accountability Leaderboards](#-phase-21--cycle-c-peer-study-groups--opt-in-accountability-leaderboards)
 - [Analytics and Spaced Repetition](#-analytics-and-spaced-repetition)
 - [AI Study Assistant and RAG](#-ai-study-assistant-and-rag)
 - [Multi-Syllabus Comparison and GPA Planner](#-multi-syllabus-comparison-and-gpa-planner)
@@ -2002,6 +2003,73 @@ Unsupported hierarchy tiers (Tier-1 Year, Tier-2 Semester, Tier-5 Subtopic), non
 - **Canonical Elective Exclusion:** Reuses `is_subject_enrolled` so `excluded`, `pending`, and `is_enrolled=False` elective flashcards never appear in exports while remaining untouched in the database.
 - **Strictly Read-Only:** Exporting never mutates `StudyFlashcard`, `RevisionSchedule`, `LeafCompletionRecord`, SM-2 intervals, ease factors, repetition counts, or academic hierarchy records.
 - **Zero-File-Bucket In-Memory Generation:** Generated strictly in backend memory (`sqlite3.connect(":memory:")` + `conn.serialize()`, `io.BytesIO`, `io.StringIO`, `zipfile.ZipFile`) with zero backend disk files or cloud storage buckets; frontend delivery reuses `downloadOrShareFile` (`exportAndShareFile`) for Web downloads and Capacitor native share sheets.
+
+---
+
+## 👥 Phase 21 — Cycle C: Peer Study Groups & Opt-In Accountability Leaderboards
+
+**Privacy-Preserving Social Accountability Cohorts**
+
+Authenticated students can create private peer study groups, invite classmates via cryptographically random invitation codes, switch between joined cohorts, and explicitly opt in or out of privacy-preserving accountability leaderboards without modifying or exposing underlying academic data.
+
+### Overview & Group Lifecycle
+
+1. **Create Group:** Authenticated users create private cohorts (`1–80` character name, optional `0–240` character description, `2–50` capacity with default `25`) and automatically become `owner`.
+2. **Join via Invitation Code:** Peers join exclusively with a valid `8`-character invitation code generated via `secrets.choice` over the 32-character unambiguous alphabet `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (`40` bits of entropy). Membership is capped at `10` active groups per user and duplicate joins are idempotent.
+3. **Owner Controls & Code Rotation:** Group owners can atomically rotate the invitation code (`POST /api/study-groups/{group_id}/rotate-code`), immediately invalidating the previous code.
+4. **Leave & Ownership Transfer:** Leaving removes only the membership record (`DELETE /api/study-groups/{group_id}/leave`) without altering any user's academic data. If an owner leaves while other members remain, ownership transfers atomically to the earliest-joined remaining member (`joined_at ASC, id ASC`); when the final member leaves, the group is deleted.
+
+### Opt-In Consent & Strict Privacy Guarantees
+
+- **Consent-First Default:** Joining or creating a group sets `leaderboard_opt_in = FALSE`. Membership never implies public metric disclosure.
+- **Independent Opt-In / Opt-Out:** Members opt in explicitly after reviewing the consent disclosure in the UI and can withdraw at any time (`PATCH /api/study-groups/{group_id}/consent`). Opting out immediately removes the member from subsequent leaderboard responses without ending group membership. Owners cannot force or toggle consent for other members.
+- **Strict Aggregation Boundary:** Leaderboard entries expose only `rank` (deterministic ordinal ranking), public `display_name` (or HMAC-SHA256 `Student #XXXX` pseudonym if missing/email-like), safe HTTPS `avatar_url` (rejecting query-signed/credentialed URLs), `role`, `joined_at`, `is_current_user`, and the four aggregated metrics below. Raw emails, internal user IDs, syllabus IDs/titles, subject/module/subtopic names, topic notes, flashcards, practice questions, and mock exam contents are never disclosed.
+
+### Aggregated Metrics & Deterministic Ordinal Ranking
+
+| Metric | Definition |
+|---|---|
+| `weekly_focus_minutes` | Rolling 7-day (`now_utc - 7d`) sum of valid completed `StudySessionEvent.duration_minutes` on enrolled nodes (excludes future dates and excluded electives) |
+| `mastery_percent` | Weighted `(completed enrolled Tier-5 leaves / total enrolled Tier-5 leaves) * 100` rounded to 2 decimal places across the member's enrolled syllabi (`0.0` when 0 enrolled leaves) |
+| `streak_days` | Consecutive UTC calendar days ending today or yesterday with completed enrolled `CompletionEvent` or `StudySessionEvent` activity, preserving canonical `analytics.py` semantics |
+| `mock_exams_completed` | Count of completed `MockExamAttempt` records on enrolled nodes (excludes incomplete/cancelled `MockExamSession` rows) |
+
+Participants are ranked deterministically using sequential ordinal ranking (`1, 2, 3, ...`) ordered by `weekly_focus_minutes` descending, `mastery_percent` descending, `streak_days` descending, and `joined_at` ascending.
+
+### Authentication, Endpoints & Error Behavior
+
+All seven endpoints require `Depends(get_current_user)` (`401 Unauthorized` when unauthenticated):
+
+| Method | Endpoint | Purpose | Key Responses |
+|---|---|---|---|
+| `POST` | `/api/study-groups` | Create private study group | `201 Created`, `409` user limit (`10`), `422` validation, `429` rate limit |
+| `POST` | `/api/study-groups/join` | Join via 8-char invite code | `200 OK` (idempotent), `404` invalid/unavailable code, `409` user limit, `422` full/malformed, `429` rate limit |
+| `GET` | `/api/study-groups` | List active user's groups | `200 OK` (includes `invite_code` only for active members) |
+| `GET` | `/api/study-groups/{group_id}/leaderboard` | Opted-in group leaderboard | `200 OK`, `404` non-member or nonexistent group (anti-enumeration) |
+| `POST` | `/api/study-groups/{group_id}/rotate-code` | Owner-only code rotation | `200 OK`, `403` non-owner member, `404` non-member/missing, `429` rate limit |
+| `DELETE` | `/api/study-groups/{group_id}/leave` | Leave group / transfer owner | `200 OK`, `404` non-member/missing |
+| `PATCH` | `/api/study-groups/{group_id}/consent` | Update own leaderboard opt-in | `200 OK`, `404` non-member/missing |
+
+### Database Models, Migration & Frontend Entry Point
+
+- **Database (`backend/app/models.py` & `backend/app/database.py`):** Adds `StudyGroupRecord` (`study_groups`) and `StudyGroupMemberRecord` (`study_group_members`, `leaderboard_opt_in BOOLEAN NOT NULL DEFAULT FALSE`, `UNIQUE(group_id, user_id)`, partial unique owner index `uq_study_group_members_single_owner`, `ON DELETE CASCADE` FKs) with idempotent transactional migration in `migrate_study_groups_schema` invoked by `init_db()`.
+- **Frontend:** Lazy-loaded `StudyGroupsModal` (`React.lazy` + `<Suspense>`) accessible from the main app header (**Study Groups**) and inside `AnalyticsDashboard` (**Study Groups**), with guest sign-in prompt (`Sign in with Google`), Create/Join tabs, Group Switcher, consent disclosure & toggle, invite copy/rotation, leave confirmation, and responsive leaderboard cards/table.
+
+### Testing Commands & Verified Coverage
+
+```bash
+backend\venv\Scripts\python.exe -m pytest backend/tests/test_study_groups.py -v
+npm --prefix frontend test -- src/__tests__/StudyGroupsModal.test.tsx
+npm --prefix frontend run check:budget
+npm --prefix frontend run test:e2e
+```
+
+Verified locally across `16` backend Study Groups tests (`379` backend tests total passing when ignoring `test_large_document_integration.py`), `7` `StudyGroupsModal` frontend tests (`320` frontend tests across `34` files passing), `20` Playwright E2E tests, and bundle budget checks (`319,389` bytes max JS chunk <= `512,000` bytes).
+
+### Known Limitations
+
+- **Single-Process Rate Limiting:** Creation, join, and rotation rate limiting uses a bounded in-process sliding window (`SlidingWindowRateLimiter`, max `4096` keys), appropriate for single-worker SQLite deployments; horizontally scaled multi-instance deployments require shared external storage (e.g., Redis).
+- **Leaderboard Caching:** Leaderboard metrics are computed directly from batched queries per request without cross-user shared caching so opt-out changes take effect immediately.
 
 ---
 

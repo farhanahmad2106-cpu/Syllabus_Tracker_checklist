@@ -3,7 +3,7 @@
 from datetime import date, datetime, timezone
 from typing import Optional
 from uuid import uuid4
-from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Integer, Boolean, UniqueConstraint, CheckConstraint, Index
+from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Integer, Boolean, UniqueConstraint, CheckConstraint, Index, text
 from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
 from sqlmodel import SQLModel, Field as DBField, Relationship
 
@@ -858,6 +858,20 @@ class UserRecord(Base):
         passive_deletes=True,
     )
 
+    owned_study_groups = relationship(
+        "StudyGroupRecord",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    study_group_memberships = relationship(
+        "StudyGroupMemberRecord",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
 
 class SyllabusRecord(Base):
     """Stores the canonical syllabus metadata and serialized hierarchy JSON."""
@@ -1009,6 +1023,121 @@ class LeafCompletionRecord(Base):
     __table_args__ = (
         UniqueConstraint("syllabus_id", "leaf_id", name="uq_syllabus_leaf"),
     )
+
+
+class StudyGroupRecord(Base):
+    """Private peer study group (Phase 21 Cycle C)."""
+    __tablename__ = "study_groups"
+
+    id: Mapped[str] = mapped_column(
+        String(64),
+        primary_key=True,
+        default=lambda: f"grp_{uuid4().hex[:12]}",
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    invite_code: Mapped[str] = mapped_column(String(8), unique=True, index=True, nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    max_members: Mapped[int] = mapped_column(Integer, default=25, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    owner = relationship("UserRecord", back_populates="owned_study_groups")
+    members = relationship(
+        "StudyGroupMemberRecord",
+        back_populates="group",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "length(trim(name)) >= 1 AND length(name) <= 80",
+            name="ck_study_groups_name_length",
+        ),
+        CheckConstraint(
+            "description IS NULL OR length(description) <= 240",
+            name="ck_study_groups_description_length",
+        ),
+        CheckConstraint(
+            "length(invite_code) = 8",
+            name="ck_study_groups_invite_code_length",
+        ),
+        CheckConstraint(
+            "max_members >= 2 AND max_members <= 50",
+            name="ck_study_groups_max_members",
+        ),
+    )
+
+
+class StudyGroupMemberRecord(Base):
+    """Membership & explicit leaderboard consent record for a peer study group."""
+    __tablename__ = "study_group_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    group_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("study_groups.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(String(16), default="member", nullable=False)
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    leaderboard_opt_in: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("0"),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    group = relationship("StudyGroupRecord", back_populates="members")
+    user = relationship("UserRecord", back_populates="study_group_memberships")
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "user_id", name="uq_study_group_members_group_user"),
+        Index("ix_study_group_members_group_opt_in", "group_id", "leaderboard_opt_in"),
+        Index(
+            "uq_study_group_members_single_owner",
+            "group_id",
+            unique=True,
+            sqlite_where=Column("role") == "owner",
+        ),
+        CheckConstraint(
+            "role IN ('owner', 'member')",
+            name="ck_study_group_members_role",
+        ),
+    )
+
 
 
 

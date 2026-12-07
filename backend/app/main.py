@@ -195,6 +195,14 @@ from backend.app.schemas import (
     StudyAssistantRequest,
     StudyCitation,
     StudyFlashcardResponse,
+    StudyGroupConsentUpdateRequest,
+    StudyGroupConsentUpdateResponse,
+    StudyGroupCreateRequest,
+    StudyGroupInviteRotationResponse,
+    StudyGroupJoinRequest,
+    StudyGroupLeaderboardResponse,
+    StudyGroupLeaveResponse,
+    StudyGroupSummary,
     StudySessionCreate,
     StudySessionEventResponse,
     Subject,
@@ -238,6 +246,17 @@ from backend.app.services.study_agenda import (
 )
 from backend.app.services.remediation_coach import generate_7day_remediation_plan
 from backend.app.services.report_card import build_semester_progress_report
+from backend.app.services.study_groups import (
+    StudyGroupError,
+    StudyGroupRateLimitError,
+    compute_group_leaderboard,
+    create_study_group,
+    join_study_group,
+    leave_study_group,
+    list_user_study_groups,
+    rotate_study_group_invite_code,
+    update_leaderboard_consent,
+)
 
 from backend.app.services.analytics import (
     compute_syllabus_analytics,
@@ -462,6 +481,18 @@ async def scraper_error_handler(request, exc: ScraperError):
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={"detail": str(exc), "error_type": "ScraperError"},
+    )
+
+
+@app.exception_handler(StudyGroupError)
+async def study_group_error_handler(request, exc: StudyGroupError):
+    headers = {}
+    if isinstance(exc, StudyGroupRateLimitError):
+        headers["Retry-After"] = str(exc.retry_after_seconds)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message, "error_type": type(exc).__name__},
+        headers=headers,
     )
 
 
@@ -3799,4 +3830,134 @@ def download_progress_report_card_markdown_endpoint(
         content=report.markdown_content,
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# =============================================================================
+# Phase 21 Cycle C: Peer Study Groups & Opt-In Accountability Leaderboards
+# =============================================================================
+
+
+@app.post(
+    "/api/study-groups",
+    response_model=StudyGroupSummary,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_study_group_endpoint(
+    payload: StudyGroupCreateRequest,
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """Create a private peer study group with authenticated user as owner (default opt-out)."""
+    return create_study_group(
+        session=session,
+        user=current_user,
+        name=payload.name,
+        description=payload.description,
+        max_members=payload.max_members,
+    )
+
+
+@app.post(
+    "/api/study-groups/join",
+    response_model=StudyGroupSummary,
+    status_code=status.HTTP_200_OK,
+)
+def join_study_group_endpoint(
+    payload: StudyGroupJoinRequest,
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """Join a private study group via an 8-character invitation code (idempotent; default opt-out)."""
+    return join_study_group(
+        session=session,
+        user=current_user,
+        raw_invite_code=payload.invite_code,
+    )
+
+
+@app.get(
+    "/api/study-groups",
+    response_model=List[StudyGroupSummary],
+    status_code=status.HTTP_200_OK,
+)
+def list_study_groups_endpoint(
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """List only study groups in which the authenticated user holds an active membership."""
+    return list_user_study_groups(session=session, user=current_user)
+
+
+@app.get(
+    "/api/study-groups/{group_id}/leaderboard",
+    response_model=StudyGroupLeaderboardResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_study_group_leaderboard_endpoint(
+    group_id: str,
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """Return privacy-preserving leaderboard of explicitly opted-in members (404 for non-members)."""
+    return compute_group_leaderboard(
+        session=session,
+        group_id=group_id,
+        requesting_user_id=current_user.id,
+    )
+
+
+@app.post(
+    "/api/study-groups/{group_id}/rotate-code",
+    response_model=StudyGroupInviteRotationResponse,
+    status_code=status.HTTP_200_OK,
+)
+def rotate_study_group_invite_code_endpoint(
+    group_id: str,
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """Rotate the invitation code (owner only; non-members receive 404, non-owners receive 403)."""
+    return rotate_study_group_invite_code(
+        session=session,
+        user=current_user,
+        group_id=group_id,
+    )
+
+
+@app.delete(
+    "/api/study-groups/{group_id}/leave",
+    response_model=StudyGroupLeaveResponse,
+    status_code=status.HTTP_200_OK,
+)
+def leave_study_group_endpoint(
+    group_id: str,
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """Leave a study group cleanly; promotes earliest remaining member if owner leaves, or deletes if last."""
+    return leave_study_group(
+        session=session,
+        user=current_user,
+        group_id=group_id,
+    )
+
+
+@app.patch(
+    "/api/study-groups/{group_id}/consent",
+    response_model=StudyGroupConsentUpdateResponse,
+    status_code=status.HTTP_200_OK,
+)
+def update_study_group_consent_endpoint(
+    group_id: str,
+    payload: StudyGroupConsentUpdateRequest,
+    current_user: UserRecord = Depends(get_current_user),
+    session: Session = Depends(get_db),
+):
+    """Update strictly the authenticated user's own leaderboard participation consent."""
+    return update_leaderboard_consent(
+        session=session,
+        user=current_user,
+        group_id=group_id,
+        leaderboard_opt_in=payload.leaderboard_opt_in,
     )

@@ -21,6 +21,7 @@ import {
   Search,
   Sun,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { CommandPalette } from './components/CommandPalette';
@@ -69,6 +70,9 @@ const RemindersSettingsModal = React.lazy(() =>
 );
 const ProgressReportModal = React.lazy(() =>
   import('./components/ProgressReportModal').then((m) => ({ default: m.ProgressReportModal }))
+);
+const StudyGroupsModal = React.lazy(() =>
+  import('./components/StudyGroupsModal').then((m) => ({ default: m.StudyGroupsModal }))
 );
 import { useOfflineSync } from './hooks/useOfflineSync';
 import { usePomodoroTimer } from './hooks/usePomodoroTimer';
@@ -208,6 +212,7 @@ export const DashboardApp: React.FC = () => {
   const [incomingSharedUrl, setIncomingSharedUrl] = useState<string | null>(null);
   const [isRemindersModalOpen, setIsRemindersModalOpen] = useState(false);
   const [isProgressReportOpen, setIsProgressReportOpen] = useState(false);
+  const [isStudyGroupsModalOpen, setIsStudyGroupsModalOpen] = useState(false);
   const [activeDueRevisionsCount, setActiveDueRevisionsCount] = useState<number>(0);
 
   // Phase 15: Global Pomodoro Timer Hook
@@ -807,6 +812,18 @@ export const DashboardApp: React.FC = () => {
 
           <button
             type="button"
+            data-testid="study-groups-header-btn"
+            onClick={() => setIsStudyGroupsModalOpen(true)}
+            className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-xl text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 transition-all cursor-pointer"
+            title="Peer Study Groups & Accountability Leaderboards"
+            aria-label="Study Groups"
+          >
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Study Groups</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="import-syllabus-btn"
             onClick={() => setShowUploadModal(true)}
             aria-label="Import Syllabus"
@@ -1314,6 +1331,7 @@ export const DashboardApp: React.FC = () => {
                     onNavigateToCrossSyllabusNode={handleCrossSyllabusNavigate}
                     onOpenReminders={() => setIsRemindersModalOpen(true)}
                     onOpenProgressReport={() => setIsProgressReportOpen(true)}
+                    onOpenStudyGroups={() => setIsStudyGroupsModalOpen(true)}
                     onStartFocus={(nodeId, nodeTitle, _estMins, targetSyllabusId) => {
                       pomodoroTimer.start(
                         nodeId,
@@ -1601,6 +1619,17 @@ export const DashboardApp: React.FC = () => {
             onClose={() => setIsProgressReportOpen(false)}
             syllabusId={activeSyllabus.syllabus.id}
             syllabusTitle={activeSyllabus.syllabus.title}
+          />
+        )}
+      </React.Suspense>
+
+      {/* Phase 21 Cycle C: Peer Study Groups & Opt-In Leaderboards Modal */}
+      <React.Suspense fallback={null}>
+        {isStudyGroupsModalOpen && (
+          <StudyGroupsModal
+            isOpen={isStudyGroupsModalOpen}
+            onClose={() => setIsStudyGroupsModalOpen(false)}
+            onOpenSignIn={() => setIsLoginModalOpen(true)}
           />
         )}
       </React.Suspense>
