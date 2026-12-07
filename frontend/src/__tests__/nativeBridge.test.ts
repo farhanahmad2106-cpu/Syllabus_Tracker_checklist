@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -262,6 +262,14 @@ describe('Native Bridge - Hardware Back Button', () => {
 });
 
 describe('API Base URL Resolver', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_API_BASE_URL', '');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('returns configured URL stripped of trailing slashes', () => {
     expect(resolveApiBaseUrl('https://example.com/api///', false)).toBe('https://example.com/api');
     expect(resolveApiBaseUrl('http://192.168.1.50:8000/api/', true)).toBe('http://192.168.1.50:8000/api');
