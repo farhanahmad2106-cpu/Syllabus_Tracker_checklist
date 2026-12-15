@@ -351,3 +351,49 @@ def test_config_manager_creates_default_if_missing(tmp_path):
         assert "backend" in cfg
         assert "frontend" in cfg
         assert cfg["backend"]["port"] == 8000
+
+
+# -----------------------------------------------------------------------------
+# G. Cross-Platform msvcrt Guard Tests
+# -----------------------------------------------------------------------------
+
+def test_launcher_msvcrt_unavailable_fallback(tmp_path, monkeypatch):
+    """Verify launcher imports and SingleInstanceLock executes cleanly when msvcrt is unavailable (Linux/POSIX)."""
+    import importlib
+
+    # 1. Verify fresh module import succeeds when msvcrt is blocked in sys.modules
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    reloaded = importlib.reload(launcher)
+    assert reloaded.msvcrt is None
+
+    # 2. Verify SingleInstanceLock acquire/release execute without ModuleNotFoundError or AttributeError
+    lock_file = tmp_path / "posix_fallback.lock"
+    lock = reloaded.SingleInstanceLock(lock_file)
+    assert lock.acquire() is True
+    assert lock_file.is_file()
+    lock.release()
+    assert not lock_file.exists()
+
+    # Restore original module state cleanly after test
+    monkeypatch.undo()
+    importlib.reload(launcher)
+
+
+def test_single_instance_lock_windows_msvcrt_mock(tmp_path, monkeypatch):
+    """Verify Windows msvcrt.locking path executes cleanly across Linux and Windows CI using a mock."""
+    mock_msvcrt = MagicMock()
+    mock_msvcrt.LK_NBLCK = 2
+    mock_msvcrt.LK_UNLCK = 0
+
+    monkeypatch.setattr(launcher, "msvcrt", mock_msvcrt)
+    monkeypatch.setattr(launcher.os, "name", "nt")
+
+    lock_file = tmp_path / "win_mock.lock"
+    lock = launcher.SingleInstanceLock(lock_file)
+    assert lock.acquire() is True
+    assert mock_msvcrt.locking.call_count == 1
+    assert mock_msvcrt.locking.call_args[0][1] == mock_msvcrt.LK_NBLCK
+
+    lock.release()
+    assert mock_msvcrt.locking.call_count == 2
+    assert mock_msvcrt.locking.call_args[0][1] == mock_msvcrt.LK_UNLCK

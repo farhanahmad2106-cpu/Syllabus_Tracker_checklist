@@ -20,7 +20,6 @@ import ctypes
 from ctypes import wintypes
 import json
 import logging
-import msvcrt
 import os
 import secrets
 import shutil
@@ -37,6 +36,16 @@ from dataclasses import asdict, dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 
 try:
     import psutil
@@ -347,9 +356,14 @@ class SingleInstanceLock:
                 pass
 
         try:
-            self.file_handle = open(self.lock_path, "w+")
-            if os.name == "nt":
+            self.file_handle = open(self.lock_path, "a+", encoding="utf-8")
+            if os.name == "nt" and msvcrt is not None:
+                self.file_handle.seek(0)
                 msvcrt.locking(self.file_handle.fileno(), msvcrt.LK_NBLCK, 1)
+            elif fcntl is not None:
+                fcntl.flock(self.file_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.file_handle.seek(0)
+            self.file_handle.truncate()
             self.file_handle.write(str(os.getpid()))
             self.file_handle.flush()
             return True
@@ -365,9 +379,11 @@ class SingleInstanceLock:
     def release(self) -> None:
         if self.file_handle:
             try:
-                if os.name == "nt":
+                if os.name == "nt" and msvcrt is not None:
                     self.file_handle.seek(0)
                     msvcrt.locking(self.file_handle.fileno(), msvcrt.LK_UNLCK, 1)
+                elif fcntl is not None:
+                    fcntl.flock(self.file_handle.fileno(), fcntl.LOCK_UN)
                 self.file_handle.close()
             except Exception:
                 pass
