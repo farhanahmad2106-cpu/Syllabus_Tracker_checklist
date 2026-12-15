@@ -4,13 +4,17 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Capacitor } from '@capacitor/core';
 import {
+  NATIVE_GOOGLE_INIT_TIMEOUT_MS,
+  NATIVE_GOOGLE_LOGIN_TIMEOUT_MS,
   NativeGoogleAuthError,
   initializeNativeGoogleAuth,
   isNativeAndroid,
   isNativeGoogleAuthSupported,
   resetNativeGoogleAuthState,
+  resolveGoogleClientId,
   signInWithNativeGoogle,
   signOutNativeGoogle,
+  withTimeout,
 } from '../lib/nativeBridge';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { GoogleLoginModal } from '../components/GoogleLoginModal';
@@ -188,7 +192,7 @@ describe('Phase 21 Cycle A — Native Bridge Google Sign-In', () => {
 
     await expect(initializeNativeGoogleAuth('   ')).rejects.toMatchObject({
       name: 'NativeGoogleAuthError',
-      code: 'MISSING_CLIENT_ID',
+      code: 'OAUTH_CONFIG_ERROR',
     });
     expect(mockSocialLogin.initialize).not.toHaveBeenCalled();
   });
@@ -671,5 +675,246 @@ describe('Phase 21 Cycle A — GoogleLoginModal Platform-Aware UI', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
     expect(mockSocialLogin.login).not.toHaveBeenCalled();
+  });
+});
+
+describe('v1.9.1 Hotfix — OAuth Config Guard, Timeouts, and Modal Lifecycle Recovery', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetNativeGoogleAuthState();
+    localStorage.clear();
+    setRuntimePlatform('android');
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', WEB_CLIENT_ID);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  // Test Group A — OAuth Configuration
+  it('resolveGoogleClientId rejects missing, empty, whitespace-only, and malformed client IDs without exposing secrets', () => {
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', '');
+    expect(resolveGoogleClientId()).toEqual({
+      ok: false,
+      code: 'OAUTH_CONFIG_ERROR',
+      message: 'Google Sign-In is not configured in this Android build (missing Web OAuth Client ID).',
+    });
+
+    expect(resolveGoogleClientId('')).toMatchObject({ ok: false, code: 'OAUTH_CONFIG_ERROR' });
+    expect(resolveGoogleClientId('   \t\n  ')).toMatchObject({ ok: false, code: 'OAUTH_CONFIG_ERROR' });
+
+    const malformed = resolveGoogleClientId('not-a-valid-google-client-id');
+    expect(malformed).toMatchObject({ ok: false, code: 'OAUTH_CONFIG_ERROR' });
+    if (!malformed.ok) {
+      expect(malformed.message).not.toContain('not-a-valid-google-client-id');
+    }
+
+    expect(resolveGoogleClientId('12345.example.com')).toMatchObject({
+      ok: false,
+      code: 'OAUTH_CONFIG_ERROR',
+    });
+
+    // Valid client ID with surrounding whitespace and explicit override
+    expect(resolveGoogleClientId(`  ${WEB_CLIENT_ID}  `)).toEqual({
+      ok: true,
+      clientId: WEB_CLIENT_ID,
+    });
+
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'env-client-999.apps.googleusercontent.com');
+    expect(resolveGoogleClientId()).toEqual({
+      ok: true,
+      clientId: 'env-client-999.apps.googleusercontent.com',
+    });
+  });
+
+  it('never calls SocialLogin.initialize when OAuth Client ID is missing or malformed', async () => {
+    await expect(initializeNativeGoogleAuth('')).rejects.toMatchObject({ code: 'OAUTH_CONFIG_ERROR' });
+    await expect(initializeNativeGoogleAuth('invalid-suffix.com')).rejects.toMatchObject({
+      code: 'OAUTH_CONFIG_ERROR',
+    });
+    await expect(signInWithNativeGoogle('invalid-suffix.com')).rejects.toMatchObject({
+      code: 'OAUTH_CONFIG_ERROR',
+    });
+    expect(mockSocialLogin.initialize).not.toHaveBeenCalled();
+    expect(mockSocialLogin.login).not.toHaveBeenCalled();
+  });
+
+  // Test Group B — Initialization Timeout
+  it('times out SocialLogin.initialize at exactly 10,000 ms and suppresses late rejections', async () => {
+    vi.useFakeTimers();
+    let rejectLateInit!: (err: Error) => void;
+    mockSocialLogin.initialize.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLateInit = reject;
+        })
+    );
+
+    const initPromise = initializeNativeGoogleAuth(WEB_CLIENT_ID);
+    const caughtPromise = initPromise.catch((err) => err);
+
+    await vi.advanceTimersByTimeAsync(NATIVE_GOOGLE_INIT_TIMEOUT_MS - 1);
+    let settled = false;
+    initPromise.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      }
+    );
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const err = await caughtPromise;
+    expect(err).toBeInstanceOf(NativeGoogleAuthError);
+    expect(err.code).toBe('TIMEOUT');
+    expect(err.message).toMatch(/initialization timed out/i);
+
+    // Late rejection must not produce an unhandled rejection
+    rejectLateInit(new Error('Late native init failure'));
+    await Promise.resolve();
+  });
+
+  it('withTimeout clears timer when promise settles before deadline', async () => {
+    vi.useFakeTimers();
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const result = await withTimeout(Promise.resolve('ok'), 5000, 'TIMEOUT', 'Timed out');
+    expect(result).toBe('ok');
+    expect(clearSpy).toHaveBeenCalled();
+    clearSpy.mockRestore();
+  });
+
+  // Test Group C — Login Timeout & Modal Recovery
+  it('times out SocialLogin.login at exactly 25,000 ms, resets modal spinner, and allows retry', async () => {
+    vi.useFakeTimers();
+    mockSocialLogin.initialize.mockResolvedValue(undefined);
+
+    let resolveHungLogin!: (val: unknown) => void;
+    mockSocialLogin.login.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveHungLogin = resolve;
+        })
+    );
+
+    const onClose = vi.fn();
+    render(
+      <AuthProvider>
+        <GoogleLoginModal isOpen={true} onClose={onClose} />
+      </AuthProvider>
+    );
+
+    const nativeBtn = screen.getByTestId('native-google-signin-btn');
+    fireEvent.click(nativeBtn);
+
+    // Flush microtasks so initialize() resolves and login() starts
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(nativeBtn).toBeDisabled();
+    expect(screen.getByText('Signing in with Google...')).toBeInTheDocument();
+
+    // At 24,999 ms, must still be waiting
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(NATIVE_GOOGLE_LOGIN_TIMEOUT_MS - 1);
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // At 25,000 ms, must time out and restore button
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Android Credential Manager/i);
+    expect(nativeBtn).not.toBeDisabled();
+    expect(screen.getByText('Continue with Google')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Late resolution of the timed-out native call must NOT authenticate or close modal
+    await act(async () => {
+      resolveHungLogin({
+        provider: 'google',
+        result: { responseType: 'online', idToken: 'late.stale.token', accessToken: null, profile: {} },
+      });
+      await Promise.resolve();
+    });
+    expect(api.googleLogin).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // Test Group D — Modal Lifecycle (Cancel, Close X, Unmount, Concurrent taps)
+  it('cancelling or closing modal while native login is pending invalidates stale completion and prevents corruption', async () => {
+    mockSocialLogin.initialize.mockResolvedValue(undefined);
+    let resolvePending!: (val: unknown) => void;
+    mockSocialLogin.login.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePending = resolve;
+        })
+    );
+
+    const onClose = vi.fn();
+    const { rerender, unmount } = render(
+      <AuthProvider>
+        <GoogleLoginModal isOpen={true} onClose={onClose} />
+      </AuthProvider>
+    );
+
+    const nativeBtn = screen.getByTestId('native-google-signin-btn');
+    // Repeated rapid taps must not spawn overlapping native login calls
+    fireEvent.click(nativeBtn);
+    fireEvent.click(nativeBtn);
+
+    await waitFor(() => {
+      expect(mockSocialLogin.login).toHaveBeenCalledTimes(1);
+    });
+
+    // Click close X while pending
+    fireEvent.click(screen.getByLabelText('Close dialog'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Reopen modal
+    rerender(
+      <AuthProvider>
+        <GoogleLoginModal isOpen={false} onClose={onClose} />
+      </AuthProvider>
+    );
+    rerender(
+      <AuthProvider>
+        <GoogleLoginModal isOpen={true} onClose={onClose} />
+      </AuthProvider>
+    );
+
+    // Late resolution from previous attempt must NOT close reopened modal
+    await act(async () => {
+      resolvePending({
+        provider: 'google',
+        result: { responseType: 'online', idToken: 'stale.token', accessToken: null, profile: {} },
+      });
+      await Promise.resolve();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Unmount during a pending attempt must not throw or update state
+    let rejectUnmounted!: (err: Error) => void;
+    mockSocialLogin.login.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectUnmounted = reject;
+        })
+    );
+    fireEvent.click(screen.getByTestId('native-google-signin-btn'));
+    await waitFor(() => {
+      expect(mockSocialLogin.login).toHaveBeenCalledTimes(2);
+    });
+    unmount();
+    await act(async () => {
+      rejectUnmounted(new Error('Late rejection after unmount'));
+      await Promise.resolve();
+    });
   });
 });

@@ -697,10 +697,85 @@ export type NativeGoogleAuthErrorCode =
   | 'NETWORK_ERROR'
   | 'MISSING_CLIENT_ID'
   | 'OAUTH_CONFIG_ERROR'
+  | 'TIMEOUT'
   | 'INIT_FAILED'
   | 'MISSING_ID_TOKEN'
   | 'UNSUPPORTED_PLATFORM'
   | 'SIGN_IN_FAILED';
+
+export const NATIVE_GOOGLE_INIT_TIMEOUT_MS = 10_000;
+export const NATIVE_GOOGLE_LOGIN_TIMEOUT_MS = 25_000;
+
+export type GoogleClientIdResolution =
+  | { ok: true; clientId: string }
+  | { ok: false; code: 'OAUTH_CONFIG_ERROR'; message: string };
+
+const GOOGLE_WEB_CLIENT_ID_PATTERN = /^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/;
+
+/**
+ * Resolves and validates the Google Web OAuth Client ID for native Android Sign-In.
+ * Trims whitespace and requires a valid `.apps.googleusercontent.com` client ID.
+ * Never exposes the raw client ID in error messages.
+ */
+export function resolveGoogleClientId(overrideClientId?: string): GoogleClientIdResolution {
+  const raw =
+    overrideClientId !== undefined
+      ? overrideClientId
+      : typeof import.meta !== 'undefined' && typeof import.meta.env?.VITE_GOOGLE_CLIENT_ID === 'string'
+        ? import.meta.env.VITE_GOOGLE_CLIENT_ID
+        : '';
+
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) {
+    return {
+      ok: false,
+      code: 'OAUTH_CONFIG_ERROR',
+      message:
+        'Google Sign-In is not configured in this Android build (missing Web OAuth Client ID).',
+    };
+  }
+
+  if (!GOOGLE_WEB_CLIENT_ID_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      code: 'OAUTH_CONFIG_ERROR',
+      message:
+        'Google Sign-In is misconfigured in this Android build (invalid Web OAuth Client ID).',
+    };
+  }
+
+  return { ok: true, clientId: trimmed };
+}
+
+/**
+ * Races an async operation against a deterministic deadline.
+ * Clears the timer in `finally` and suppresses unhandled rejections from late-settling promises.
+ */
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  errorCode: string,
+  errorMessage: string
+): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+
+  // Prevent unhandled rejection if the underlying native promise rejects after timeout
+  promise.catch(() => {});
+
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timerId = setTimeout(() => {
+      reject(new NativeGoogleAuthError(errorCode as NativeGoogleAuthErrorCode, errorMessage));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+  }
+}
 
 /**
  * Normalized error for native Android Google authentication operations.
@@ -735,6 +810,7 @@ export function isNativeGoogleAuthSupported(): boolean {
 
 let initializedGoogleClientId: string | null = null;
 let googleInitPromise: Promise<void> | null = null;
+let nativeLoginInFlightPromise: Promise<unknown> | null = null;
 
 /**
  * Reset cached native Google auth initialization state (used by unit tests).
@@ -742,6 +818,7 @@ let googleInitPromise: Promise<void> | null = null;
 export function resetNativeGoogleAuthState(): void {
   initializedGoogleClientId = null;
   googleInitPromise = null;
+  nativeLoginInFlightPromise = null;
 }
 
 async function loadSocialLoginPlugin() {
@@ -863,18 +940,16 @@ function normalizeNativeGoogleAuthError(
  * Lazily and idempotently initializes native Google Sign-In on Android.
  * Safe no-op on Web/PWA and non-Android platforms.
  */
-export async function initializeNativeGoogleAuth(clientId: string): Promise<void> {
+export async function initializeNativeGoogleAuth(clientId?: string): Promise<void> {
   if (!isNativeGoogleAuthSupported()) {
     return;
   }
 
-  const trimmedClientId = typeof clientId === 'string' ? clientId.trim() : '';
-  if (!trimmedClientId) {
-    throw new NativeGoogleAuthError(
-      'MISSING_CLIENT_ID',
-      'Google Sign-In is not configured for this build (missing Web OAuth Client ID).'
-    );
+  const resolved = resolveGoogleClientId(clientId);
+  if (!resolved.ok) {
+    throw new NativeGoogleAuthError(resolved.code, resolved.message);
   }
+  const trimmedClientId = resolved.clientId;
 
   if (initializedGoogleClientId === trimmedClientId) {
     return;
@@ -887,12 +962,17 @@ export async function initializeNativeGoogleAuth(clientId: string): Promise<void
   googleInitPromise = (async () => {
     try {
       const SocialLogin = await loadSocialLoginPlugin();
-      await SocialLogin.initialize({
-        google: {
-          webClientId: trimmedClientId,
-          mode: 'online',
-        },
-      });
+      await withTimeout(
+        SocialLogin.initialize({
+          google: {
+            webClientId: trimmedClientId,
+            mode: 'online',
+          },
+        }),
+        NATIVE_GOOGLE_INIT_TIMEOUT_MS,
+        'TIMEOUT',
+        'Google Sign-In initialization timed out. Check Google Play Services and try again.'
+      );
       initializedGoogleClientId = trimmedClientId;
     } catch (err) {
       initializedGoogleClientId = null;
@@ -910,7 +990,7 @@ export async function initializeNativeGoogleAuth(clientId: string): Promise<void
  * Uses the Web Application OAuth Client ID as `webClientId` (`serverClientId`) so the
  * backend `POST /api/auth/google` verifier validates the expected Web OAuth audience.
  */
-export async function signInWithNativeGoogle(clientId: string): Promise<string> {
+export async function signInWithNativeGoogle(clientId?: string): Promise<string> {
   if (!isNativeGoogleAuthSupported()) {
     throw new NativeGoogleAuthError(
       'UNSUPPORTED_PLATFORM',
@@ -918,24 +998,36 @@ export async function signInWithNativeGoogle(clientId: string): Promise<string> 
     );
   }
 
-  const trimmedClientId = typeof clientId === 'string' ? clientId.trim() : '';
-  if (!trimmedClientId) {
-    throw new NativeGoogleAuthError(
-      'MISSING_CLIENT_ID',
-      'Google Sign-In is not configured for this build (missing Web OAuth Client ID).'
-    );
+  const resolved = resolveGoogleClientId(clientId);
+  if (!resolved.ok) {
+    throw new NativeGoogleAuthError(resolved.code, resolved.message);
   }
+  const trimmedClientId = resolved.clientId;
 
   await initializeNativeGoogleAuth(trimmedClientId);
 
   try {
     const SocialLogin = await loadSocialLoginPlugin();
-    const response = await SocialLogin.login({
-      provider: 'google',
-      options: {
-        style: 'standard',
-      },
-    });
+
+    // Single-flight guard: reuse an already-pending native login promise so repeated taps
+    // after a JS timeout do not spawn overlapping Credential Manager dialogs.
+    if (!nativeLoginInFlightPromise) {
+      nativeLoginInFlightPromise = SocialLogin.login({
+        provider: 'google',
+        options: {
+          style: 'standard',
+        },
+      }).finally(() => {
+        nativeLoginInFlightPromise = null;
+      });
+    }
+
+    const response = (await withTimeout(
+      nativeLoginInFlightPromise,
+      NATIVE_GOOGLE_LOGIN_TIMEOUT_MS,
+      'TIMEOUT',
+      'Google Sign-In timed out waiting for Android Credential Manager. Ensure Google Play Services is enabled and a Google account is signed in on this device, then try again.'
+    )) as Awaited<ReturnType<typeof SocialLogin.login>>;
 
     const result = response?.result;
     const idToken =

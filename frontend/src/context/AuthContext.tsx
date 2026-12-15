@@ -34,7 +34,7 @@ export interface AuthContextValue {
   unclaimedCount: number;
   error: string | null;
   loginWithGoogle: (idToken: string) => Promise<void>;
-  loginWithNativeGoogle: () => Promise<void>;
+  loginWithNativeGoogle: (options?: { signal?: AbortSignal }) => Promise<void>;
   logout: () => Promise<void>;
   claimLegacy: () => Promise<number>;
   refreshUser: () => Promise<void>;
@@ -190,45 +190,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [updateSession]
   );
 
-  const loginWithNativeGoogle = useCallback(async () => {
-    if (nativeLoginInFlightRef.current) {
-      return nativeLoginInFlightRef.current;
-    }
-    if (loginInFlightRef.current) {
-      return loginInFlightRef.current;
-    }
-
-    const clientId =
-      (typeof import.meta !== 'undefined' &&
-        typeof import.meta.env?.VITE_GOOGLE_CLIENT_ID === 'string' &&
-        import.meta.env.VITE_GOOGLE_CLIENT_ID.trim()) ||
-      '';
-
-    const runNativeLogin = async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const idToken = await signInWithNativeGoogle(clientId);
-        await loginWithGoogle(idToken);
-      } catch (err: unknown) {
-        if (err instanceof NativeGoogleAuthError && err.isCancellation) {
-          setError(null);
-          throw err;
-        }
-        const msg = err instanceof Error ? err.message : 'Native Google authentication failed';
-        setError(msg);
-        throw err;
-      } finally {
-        setIsLoading(false);
+  const loginWithNativeGoogle = useCallback(
+    async (options?: { signal?: AbortSignal }) => {
+      if (nativeLoginInFlightRef.current) {
+        return nativeLoginInFlightRef.current;
       }
-    };
+      if (loginInFlightRef.current) {
+        return loginInFlightRef.current;
+      }
 
-    const promise = runNativeLogin().finally(() => {
-      nativeLoginInFlightRef.current = null;
-    });
-    nativeLoginInFlightRef.current = promise;
-    return promise;
-  }, [loginWithGoogle]);
+      const signal = options?.signal;
+      const clientId =
+        (typeof import.meta !== 'undefined' &&
+          typeof import.meta.env?.VITE_GOOGLE_CLIENT_ID === 'string' &&
+          import.meta.env.VITE_GOOGLE_CLIENT_ID.trim()) ||
+        '';
+
+      const runNativeLogin = async () => {
+        setIsLoading(true);
+        setError(null);
+        try {
+          const idToken = await signInWithNativeGoogle(clientId);
+          if (signal?.aborted) {
+            return;
+          }
+          await loginWithGoogle(idToken);
+        } catch (err: unknown) {
+          if (signal?.aborted) {
+            return;
+          }
+          if (err instanceof NativeGoogleAuthError && err.isCancellation) {
+            setError(null);
+            throw err;
+          }
+          const msg = err instanceof Error ? err.message : 'Native Google authentication failed';
+          setError(msg);
+          throw err;
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      const promise = runNativeLogin().finally(() => {
+        nativeLoginInFlightRef.current = null;
+      });
+      nativeLoginInFlightRef.current = promise;
+      return promise;
+    },
+    [loginWithGoogle]
+  );
 
   const claimLegacy = useCallback(async (): Promise<number> => {
     try {

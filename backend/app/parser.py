@@ -28,6 +28,10 @@ except ImportError:  # pragma: no cover
 
 from backend.app.config import settings
 from backend.app.exceptions import DocumentParserError, FileValidationError
+from backend.app.services.syllabus_sanitizer import (
+    clean_syllabus_text,
+    remove_repeated_headers_and_footers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,109 +41,15 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".doc"}
 
 def clean_extracted_syllabus_text(raw_text: str) -> str:
     """
-    Remove recognized repetitive syllabus boilerplate safely.
+    Remove recognized repetitive syllabus boilerplate and page-number artifacts safely.
     Preserves legitimate syllabus content, topic titles, and learning items.
     """
-    if not raw_text:
-        return ""
-
-    text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
-
-    # 1. Exact recognized boilerplate phrases
-    text = re.sub(
-        r"(?im)^[ \t]*Unit syllabus detailed learning outcomes and lab exercises\.?[ \t]*$",
-        "",
-        text,
-    )
-    text = re.sub(
-        r"(?im)^[ \t]*All rights reserved\.?[ \t]*$",
-        "",
-        text,
-    )
-    text = re.sub(
-        r"(?im)^[ \t]*Internal(?: / External)? examination guidelines and grading scheme\.?[ \t]*$",
-        "",
-        text,
-    )
-
-    # 2. Running page numbers and margin noise
-    text = re.sub(
-        r"(?im)^[ \t]*Page[ \t]+\d+[ \t]+(?:of|/)[ \t]+\d+[ \t]*$",
-        "",
-        text,
-    )
-    text = re.sub(
-        r"(?im)^[ \t]*Page[ \t]+\d+[ \t]*$",
-        "",
-        text,
-    )
-    text = re.sub(
-        r"(?im)^[ \t]*[-–—]\s*\d+\s*[-–—][ \t]*$",
-        "",
-        text,
-    )
-    text = re.sub(
-        r"(?m)^[ \t]*\d+\s*/\s*\d+[ \t]*$",
-        "",
-        text,
-    )
-
-    # 3. Collapse excessive blank lines
-    text = re.sub(
-        r"\n[ \t]*\n(?:[ \t]*\n)+",
-        "\n\n",
-        text,
-    )
-
-    return text.strip()
+    return clean_syllabus_text(raw_text)
 
 
 def remove_running_headers_and_footers(pages_text: List[str]) -> List[str]:
     """Detect and remove repeated running headers and footers across pages safely."""
-    if len(pages_text) < 3:
-        return pages_text
-
-    from collections import Counter
-    top_lines = Counter()
-    bottom_lines = Counter()
-
-    for p in pages_text:
-        lines = [line.strip() for line in p.splitlines() if line.strip()]
-        for l in lines[:3]:
-            top_lines[l] += 1
-        for l in lines[-2:]:
-            bottom_lines[l] += 1
-
-    # Candidate headers/footers appearing on >= 50% of pages and at least 3 pages
-    threshold = max(3, len(pages_text) // 2)
-    excluded_prefixes = ("unit", "module", "chapter", "course", "subject", "year", "sem", "topic", "#", "*", "-")
-    repeated_headers = {
-        line for line, count in top_lines.items()
-        if count >= threshold and not any(line.lower().startswith(p) for p in excluded_prefixes)
-    }
-    repeated_footers = {
-        line for line, count in bottom_lines.items()
-        if count >= threshold and not any(line.lower().startswith(p) for p in excluded_prefixes)
-    }
-
-    if not repeated_headers and not repeated_footers:
-        return pages_text
-
-    cleaned_pages = []
-    for p in pages_text:
-        lines = p.splitlines()
-        n = len(lines)
-        filtered = []
-        for idx, line in enumerate(lines):
-            s = line.strip()
-            if idx < 3 and s in repeated_headers:
-                continue
-            if idx >= max(0, n - 2) and s in repeated_footers:
-                continue
-            filtered.append(line)
-        cleaned_pages.append("\n".join(filtered))
-
-    return cleaned_pages
+    return remove_repeated_headers_and_footers(pages_text)
 
 
 @dataclass
@@ -240,22 +150,29 @@ def parse_pdf_pypdf(file_path: str, filename: str) -> Optional[ParsedDocument]:
             f"PDF exceeds maximum page limit of {settings.MAX_PDF_PAGES} pages (found {total_pages})."
         )
 
-    pages: List[Tuple[Optional[int], str]] = []
-    full_text_chunks: List[str] = []
-    total_chars = 0
-
+    raw_page_texts: List[str] = []
     for idx, page in enumerate(reader.pages):
         try:
             page_text = page.extract_text() or ""
         except Exception as page_err:
             logger.warning("pypdf.page_extract_error page=%d err=%s", idx + 1, page_err)
             page_text = ""
+        raw_page_texts.append(page_text)
 
+    # Remove repeated institutional headers and footers across >= 3 pages
+    derunned_pages = remove_running_headers_and_footers(raw_page_texts)
+
+    pages: List[Tuple[Optional[int], str]] = []
+    full_text_chunks: List[str] = []
+    total_chars = 0
+
+    for idx, page_text in enumerate(derunned_pages):
         page_num = idx + 1
-        pages.append((page_num, page_text))
-        if page_text.strip():
-            full_text_chunks.append(f"[Page {page_num}]\n{page_text}")
-            total_chars += len(page_text.strip())
+        cleaned_page = clean_extracted_syllabus_text(page_text)
+        pages.append((page_num, cleaned_page))
+        if cleaned_page.strip():
+            full_text_chunks.append(cleaned_page)
+            total_chars += len(cleaned_page.strip())
 
     full_text = "\n\n".join(full_text_chunks)
 

@@ -160,7 +160,11 @@ jobs:
         env:
           VITE_API_BASE_URL: ${{ steps.resolve_api.outputs.api_url }}
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-        run: npm --prefix frontend run build
+        run: |
+          if [ -z "${VITE_GOOGLE_CLIENT_ID//[[:space:]]/}" ]; then
+            echo "::warning::VITE_GOOGLE_CLIENT_ID is empty; Android Google Sign-In will fail fast with OAUTH_CONFIG_ERROR until configured in Repository Actions Variables."
+          fi
+          npm --prefix frontend run build
 
       - name: Enforce JavaScript Chunk Size Budget (<= 500 kB)
         run: python scripts/check_bundle_budget.py frontend/dist --max-bytes 512000

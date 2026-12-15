@@ -14,6 +14,7 @@ import re
 from typing import List, Optional, Set, Tuple
 
 from backend.app.exceptions import HierarchyValidationError
+from backend.app.services.syllabus_sanitizer import sanitize_extracted_curriculum
 from backend.app.schemas import (
     AcademicYear,
     ExtractedCurriculum,
@@ -165,6 +166,7 @@ def canonicalize_extracted_curriculum(
     """
     warnings: List[str] = []
     seen_ids: Set[str] = set()
+    extracted = sanitize_extracted_curriculum(extracted)
 
     # Program title
     raw_title = extracted.program_title.strip() if extracted.program_title else ""

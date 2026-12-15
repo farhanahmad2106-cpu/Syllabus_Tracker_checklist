@@ -69,6 +69,25 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
   const [showManualInput, setShowManualInput] = useState<boolean>(false);
   const [legacyClaimSuccess, setLegacyClaimSuccess] = useState<number | null>(null);
   const googleBtnContainerRef = useRef<HTMLDivElement>(null);
+  const attemptSeqRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      attemptSeqRef.current += 1;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleClose = useCallback(() => {
+    attemptSeqRef.current += 1;
+    abortControllerRef.current?.abort();
+    setIsLoading(false);
+    onClose();
+  }, [onClose]);
 
   const isNativeAndroid = isNativeGoogleAuthSupported();
   const isProd = Boolean(typeof import.meta !== 'undefined' && import.meta.env?.PROD);
@@ -82,17 +101,26 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
         setError('No credential received from Google.');
         return;
       }
+      const currentAttempt = ++attemptSeqRef.current;
+      const isStale = () => !isMountedRef.current || attemptSeqRef.current !== currentAttempt;
+
       setIsLoading(true);
       setError(null);
       setCancellationNote(null);
       try {
         await loginWithGoogle(response.credential);
-        onClose();
+        if (!isStale()) {
+          onClose();
+        }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Google authentication failed';
-        setError(msg);
+        if (!isStale()) {
+          const msg = err instanceof Error ? err.message : 'Google authentication failed';
+          setError(msg);
+        }
       } finally {
-        setIsLoading(false);
+        if (isMountedRef.current && attemptSeqRef.current === currentAttempt) {
+          setIsLoading(false);
+        }
       }
     },
     [loginWithGoogle, onClose]
@@ -100,13 +128,23 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
 
   const handleNativeGoogleSignIn = useCallback(async () => {
     if (isLoading) return;
+    const currentAttempt = ++attemptSeqRef.current;
+    const isStale = () => !isMountedRef.current || attemptSeqRef.current !== currentAttempt;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setIsLoading(true);
     setError(null);
     setCancellationNote(null);
     try {
-      await loginWithNativeGoogle();
-      onClose();
+      await loginWithNativeGoogle({ signal: controller.signal });
+      if (!isStale()) {
+        onClose();
+      }
     } catch (err: unknown) {
+      if (isStale()) return;
+
       const isCancel =
         (err instanceof NativeGoogleAuthError && err.isCancellation) ||
         (Boolean(err) &&
@@ -121,12 +159,17 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
         setError(msg);
       }
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && attemptSeqRef.current === currentAttempt) {
+        setIsLoading(false);
+      }
     }
   }, [isLoading, loginWithNativeGoogle, onClose]);
 
   useEffect(() => {
     if (!isOpen) {
+      attemptSeqRef.current += 1;
+      abortControllerRef.current?.abort();
+      setIsLoading(false);
       setError(null);
       setCancellationNote(null);
       setManualToken('');
@@ -186,12 +229,12 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) {
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -229,7 +272,7 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
       aria-labelledby="google-login-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
     >
       <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden transition-all">
@@ -252,7 +295,7 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             aria-label="Close dialog"
           >
@@ -479,7 +522,7 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
         {/* Footer */}
         <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800 flex justify-end">
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="py-1.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors"
           >
             {isAuthenticated ? 'Done' : 'Cancel'}
