@@ -47,6 +47,8 @@ declare global {
   }
 }
 
+const initializedGsiInstances = new WeakSet<object>();
+
 interface GoogleLoginModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -192,19 +194,25 @@ export const GoogleLoginModal: React.FC<GoogleLoginModalProps> = ({ isOpen, onCl
     let script = document.getElementById(scriptId) as HTMLScriptElement | null;
 
     const initializeGsi = () => {
-      if (window.google?.accounts?.id && googleBtnContainerRef.current) {
+      const gsiId = window.google?.accounts?.id;
+      if (gsiId && googleBtnContainerRef.current) {
         try {
-          window.google.accounts.id.initialize({
-            client_id: clientId,
-            callback: handleCredentialResponse,
-          });
+          if (!initializedGsiInstances.has(gsiId)) {
+            gsiId.initialize({
+              client_id: clientId,
+              callback: handleCredentialResponse,
+            });
+            initializedGsiInstances.add(gsiId);
+          }
           googleBtnContainerRef.current.innerHTML = '';
-          window.google.accounts.id.renderButton(googleBtnContainerRef.current, {
+          const containerWidth = googleBtnContainerRef.current.offsetWidth;
+          const buttonWidth = Math.min(Math.max(containerWidth || 320, 200), 400);
+          gsiId.renderButton(googleBtnContainerRef.current, {
             theme: 'outline',
             size: 'large',
             text: 'continue_with',
             shape: 'rectangular',
-            width: '100%',
+            width: buttonWidth,
           });
         } catch (e) {
           console.error('[GoogleLoginModal] Failed to render Google button:', e);

@@ -79,6 +79,9 @@ function savePwaSharedItem(data) {
 // Fetch handler: Cache-First for static assets, Network-First with /index.html fallback for navigation
 self.addEventListener('fetch', (event) => {
   const req = event.request;
+  if (!req.url.startsWith('http://') && !req.url.startsWith('https://')) {
+    return;
+  }
   const url = new URL(req.url);
 
   // 0. Phase 13 Cycle C: Handle PWA Web Share Target POST /share-target
@@ -146,8 +149,17 @@ self.addEventListener('fetch', (event) => {
         // Fetch in background to revalidate cache if possible
         fetch(req)
           .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, networkResponse));
+            if (
+              req.method === 'GET' &&
+              (url.protocol === 'http:' || url.protocol === 'https:') &&
+              networkResponse &&
+              networkResponse.ok &&
+              (networkResponse.type === 'basic' || networkResponse.type === 'cors')
+            ) {
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(req, networkResponse))
+                .catch(() => {});
             }
           })
           .catch(() => {
@@ -157,15 +169,22 @@ self.addEventListener('fetch', (event) => {
       }
 
       return fetch(req).then((networkResponse) => {
-        if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
+        if (
+          req.method !== 'GET' ||
+          (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+          !networkResponse ||
+          !networkResponse.ok ||
+          (networkResponse.type !== 'basic' && networkResponse.type !== 'cors')
+        ) {
           return networkResponse;
         }
 
-        // Only cache same-origin static assets
+        // Only cache valid HTTP(S) GET responses
         const responseToCache = networkResponse.clone();
-        caches.open(CACHE_NAME).then((cache) => {
-          cache.put(req, responseToCache);
-        });
+        caches
+          .open(CACHE_NAME)
+          .then((cache) => cache.put(req, responseToCache))
+          .catch(() => {});
 
         return networkResponse;
       });

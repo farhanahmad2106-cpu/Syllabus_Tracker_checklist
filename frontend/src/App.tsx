@@ -177,6 +177,8 @@ export const DashboardApp: React.FC = () => {
   refreshOfflineStatsRef.current = refreshOfflineStats;
 
   const prevUnclaimedCountRef = useRef<number>(unclaimedCount);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const sidebarToggleBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (isAuthenticated && prevUnclaimedCountRef.current > 0 && unclaimedCount === 0) {
       refreshList();
@@ -193,6 +195,11 @@ export const DashboardApp: React.FC = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
+  useEffect(() => {
+    if (!isSidebarOpen && sidebarRef.current?.contains(document.activeElement)) {
+      sidebarToggleBtnRef.current?.focus();
+    }
+  }, [isSidebarOpen]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [targetNavNodeId, setTargetNavNodeId] = useState<string | null>(null);
@@ -601,6 +608,7 @@ export const DashboardApp: React.FC = () => {
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
           {/* Sidebar Drawer Toggle Button */}
           <button
+            ref={sidebarToggleBtnRef}
             type="button"
             data-testid="sidebar-toggle-btn"
             onClick={() => setIsSidebarOpen((prev) => !prev)}
@@ -725,22 +733,65 @@ export const DashboardApp: React.FC = () => {
             </button>
           </div>
 
-          {/* Ollama Diagnostic Badge */}
-          <div
-            className={`hidden lg:flex items-center gap-1.5 px-3 py-1 text-xs rounded-full border transition-all ${
-              health?.ollama?.is_reachable
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
-                : 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-300'
-            }`}
-            title={health?.ollama?.message || 'Checking local LLM...'}
-          >
-            <Cpu className="w-3.5 h-3.5" />
-            <span>
-              {health?.ollama?.is_reachable
+          {/* AI Provider Health Badge */}
+          {(() => {
+            const provider = health?.provider;
+            const isReachable = provider
+              ? provider.is_reachable
+              : health?.provider_status
+                ? health.provider_status.is_reachable
+                : Boolean(health?.ollama?.is_reachable);
+
+            const providerName = provider?.name ?? health?.active_provider ?? 'ollama';
+            const normalizedName = providerName.toLowerCase();
+
+            let badgeLabel: string;
+            if (provider) {
+              if (isReachable) {
+                if (normalizedName === 'openai') {
+                  badgeLabel = 'Cloud AI: Connected';
+                } else if (normalizedName === 'ollama') {
+                  badgeLabel = `Ollama: ${health?.ollama?.resolved_model || 'Ready'}`;
+                } else if (normalizedName === 'rule_based') {
+                  badgeLabel = 'Parser: Rule-Based';
+                } else {
+                  badgeLabel = `${provider.name}: Online`;
+                }
+              } else {
+                badgeLabel = `${provider.name || 'AI'}: Offline (Rule fallback)`;
+              }
+            } else if (health?.provider_status) {
+              badgeLabel = isReachable
+                ? normalizedName === 'openai'
+                  ? 'Cloud AI: Connected'
+                  : `Ollama: ${health?.ollama?.resolved_model || 'Ready'}`
+                : `${providerName}: Offline (Rule fallback)`;
+            } else {
+              badgeLabel = health?.ollama?.is_reachable
                 ? `Ollama: ${health.ollama.resolved_model || 'Ready'}`
-                : 'Ollama: Offline (Rule fallback)'}
-            </span>
-          </div>
+                : 'Ollama: Offline (Rule fallback)';
+            }
+
+            const badgeTitle =
+              provider?.message ||
+              health?.provider_status?.message ||
+              health?.ollama?.message ||
+              'Checking AI provider...';
+
+            return (
+              <div
+                className={`hidden lg:flex items-center gap-1.5 px-3 py-1 text-xs rounded-full border transition-all ${
+                  isReachable
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-300'
+                    : 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-300'
+                }`}
+                title={badgeTitle}
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>{badgeLabel}</span>
+              </div>
+            );
+          })()}
 
           {/* Smart Reminders Toolbar Button */}
           <button
@@ -919,9 +970,10 @@ export const DashboardApp: React.FC = () => {
 
         {/* Collapsible Sidebar Drawer */}
         <aside
+          ref={sidebarRef}
           id="syllabus-sidebar"
           aria-label="Document Navigation Sidebar"
-          aria-hidden={!isSidebarOpen}
+          inert={!isSidebarOpen ? true : undefined}
           className={`flex flex-col min-h-0 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] transition-all duration-300 ease-in-out motion-reduce:transition-none z-40 md:z-20 ${
             // Mobile positioning: fixed full-height drawer
             'fixed md:static inset-y-0 left-0 ' +

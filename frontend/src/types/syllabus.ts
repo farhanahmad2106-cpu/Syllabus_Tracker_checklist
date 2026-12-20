@@ -124,6 +124,11 @@ export interface HealthResponse {
   status: string;
   database: string;
   active_provider?: string;
+  provider?: {
+    name: string;
+    is_reachable: boolean;
+    message?: string;
+  };
   provider_status?: {
     is_reachable: boolean;
     message: string;
